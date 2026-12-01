@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in or register | Letters to the Future</title>
+<meta name="description" content="Sign in or create your free account with an emailed code. No password needed.">
+<meta name="robots" content="noindex">
+<meta property="og:title" content="Sign in or register | Letters to the Future">
+<meta property="og:description" content="Sign in or create your free account with an emailed code. No password needed.">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#E8EFF7">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Young+Serif&family=Caveat:wght@600&display=swap">
+<link rel="stylesheet" href="/site.css">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="wrap">
+<header class="site-header">
+  <a class="brand" href="/"><span class="stamp-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg></span><span>Letters to the Future</span></a>
+  <nav class="nav" aria-label="Main">
+    <a class="link" href="/#how">How it works</a>
+    <a class="link" href="/#promise">Privacy promise</a>
+    <a class="link" href="/#faq">FAQ</a>
+    <a class="btn small" id="navAuth" href="/signin">Sign in</a>
+  </nav>
+</header>
+
+<main id="main" class="auth">
+  <div class="airmail"><div class="paper">
+    <p class="hand" id="authHand" style="font-size:28px;line-height:1">Welcome back</p>
+    <h1 id="authTitle">Sign in</h1>
+    <div class="tabs" role="group" aria-label="Choose one">
+      <button type="button" id="tabLogin" aria-selected="true">Sign in</button>
+      <button type="button" id="tabRegister" aria-selected="false">Register</button>
+    </div>
+
+    <form id="startForm" class="stack" novalidate>
+      <div class="field" id="nameField" hidden>
+        <label class="label" for="name">Your name</label>
+        <input id="name" type="text" autocomplete="name" maxlength="60" placeholder="Sambit Mishra">
+      </div>
+      <div class="field">
+        <label class="label" for="email">Email</label>
+        <input id="email" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com">
+        <p class="help">No password needed. We email you a 6-digit code.</p>
+      </div>
+      <div class="hp" aria-hidden="true"><label>Website <input id="website" type="text" tabindex="-1" autocomplete="off"></label></div>
+      <label class="check" id="agreeField" hidden><input id="agree" type="checkbox"><span>I am 18 or older, and I agree to the <a href="/terms">Terms</a> and the <a href="/privacy">Privacy Notice</a>.</span></label>
+      <p class="error" id="error1" role="alert" hidden></p>
+      <button class="btn" id="sendCode" type="submit">Email me a code</button>
+    </form>
+
+    <form id="verifyForm" class="stack" hidden novalidate>
+      <p>We sent a 6-digit code to <strong id="sentTo"></strong>. It works for 10 minutes.</p>
+      <div class="field">
+        <label class="label" for="code">Your code</label>
+        <input id="code" class="code-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000">
+      </div>
+      <p class="error" id="error2" role="alert" hidden></p>
+      <button class="btn" id="verify" type="submit">Continue</button>
+      <div class="row"><button class="chip" type="button" id="resend">Send a new code</button><button class="chip" type="button" id="back">Use a different email</button></div>
+      <p class="help">Nothing arrived? Check your spam folder. If you are new here, use the Register tab first.</p>
+    </form>
+  </div></div>
+  <p class="help" style="text-align:center;margin-top:18px"><a href="/">Back to home</a></p>
+</main>
+
+<footer class="site-footer">
+  <span>Letters to the Future &middot; a ThoughtsTalk project</span>
+  <nav aria-label="Footer"><a href="/">Home</a><a href="/signin?mode=register">Write a letter</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></nav>
+  <span>Built in India 🇮🇳 &middot; © 2026 Crafted with care.</span>
+</footer>
+</div>
+<script src="/site.js" defer></script>
+<script src="/signin.js" defer></script>
+</body>
+</html>

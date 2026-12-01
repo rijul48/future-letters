@@ -6,24 +6,30 @@ export const PLANS = {
     minMessageChars: 20,
     maxSubjectChars: 120,
     maxYearsAhead: 5,
-    maxActiveLetters: 5, // pending + scheduled, per email address
+    maxActiveLetters: 5, // waiting letters per account
   },
   // plus: { maxMessageChars: 30000, maxYearsAhead: 25, maxActiveLetters: 50 },
 };
 
-// Hook for later: look the address up in a payments table and return "plus".
-export function planFor(env, email) {
+// Hook for later: look the user up in a payments table and return "plus".
+export function planFor(env, user) {
   return 'free';
 }
 
 export const SETTINGS = {
   deliveryHourLocal: 9, // letters arrive around 9:00 in the writer's own time zone
-  pendingExpiryHours: 48, // unconfirmed letters are erased after this
-  maxPendingPerEmail: 3, // stops anyone using the form to spam an inbox
+  codeValidMinutes: 10,
+  codeMaxAttempts: 5,
+  sessionDays: 30,
+  authPerEmailPerHour: 5,
+  authPerIpPerHour: 20,
+  verifyPerIpPerHour: 30,
+  lettersPerUserPerDay: 20,
   maxAttempts: 5, // delivery retries before a letter is marked failed
   claimTimeoutMs: 60 * 60 * 1000, // a stuck "sending" letter is retried after this
   batchSize: 25, // letters handled per hourly run
   maxBodyBytes: 60000, // request size guard
+  maxNameChars: 60,
   brand: 'Letters to the Future',
   family: 'a ThoughtsTalk project',
 };

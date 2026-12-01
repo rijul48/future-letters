@@ -1,0 +1,29 @@
+/* Landing page */
+.hero { display: grid; grid-template-columns: 1.1fr .9fr; gap: clamp(24px, 5vw, 64px); align-items: center; padding-top: clamp(20px, 5vw, 56px); }
+.hero .lede { font-size: clamp(18px, 2.4vw, 21px); color: var(--muted); max-width: 46ch; margin-top: 18px; }
+.hero .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+.hero .assure { margin-top: 20px; font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 20px; }
+.hero .assure span::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--red); margin-right: 8px; vertical-align: middle; }
+@media (max-width: 860px) { .hero { grid-template-columns: 1fr; } .env-wrap { order: -1; max-width: 340px; margin-inline: auto; width: 100%; } }
+
+.env { width: 100%; height: auto; overflow: visible; filter: drop-shadow(0 22px 22px var(--shadow)); animation: float 7s ease-in-out infinite; }
+.env .e-paper { fill: var(--paper); stroke: var(--line); stroke-width: 2; }
+.env .e-line { stroke: var(--line); stroke-width: 3; stroke-linecap: round; }
+.env .e-body { fill: var(--paper); }
+.env .e-fold { fill: none; stroke: var(--line); stroke-width: 2; }
+.env .e-stamp { fill: var(--paper); stroke: var(--red); stroke-width: 2; stroke-dasharray: 5 4; }
+.env .e-red { fill: var(--red); }
+.env .e-hand { font-family: var(--hand); font-weight: 600; fill: var(--red); }
+.env .e-small { font: 700 10px var(--body); letter-spacing: .14em; fill: var(--muted); }
+.env .e-date { font: 700 13px var(--body); fill: var(--ink); }
+.env .e-mark { fill: none; stroke: var(--muted); stroke-width: 1.5; opacity: .5; }
+.env .e-markt { font: 700 8px var(--body); letter-spacing: .18em; fill: var(--muted); opacity: .6; }
+.env-paper { animation: rise 7s ease-in-out infinite; }
+@keyframes float { 0%, 100% { transform: translateY(0) rotate(-1deg); } 50% { transform: translateY(-8px) rotate(1deg); } }
+@keyframes rise { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-16px); } }
+
+.cards.three { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.promise-grid { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(20px, 4vw, 48px); align-items: start; }
+@media (max-width: 760px) { .promise-grid { grid-template-columns: 1fr; } }
+.band .paper { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 14px; padding-block: clamp(30px, 6vw, 56px); }
+.band h2 { max-width: 20ch; }

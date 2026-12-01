@@ -1,114 +1,214 @@
 import { PLANS, SETTINGS, planFor } from './config.js';
 import {
-  validateLetter, encryptText, decryptText, newToken, sha256Hex,
-  confirmEmail, deliveryEmail, sendEmail, escapeHtml, prettyDate,
+  validateLetter, validateEmail, validateName, encryptText, decryptText, newToken, sha256Hex,
+  randomCode, safeEqual, codeEmail, deliveryEmail, sendEmail,
 } from './lib.js';
 
-const HOUR = 60 * 60 * 1000;
-
-const json = (obj, status = 200) =>
-  new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
-
-const STYLE = `body{margin:0;padding:24px;background:#EEF3F8;color:#14233A;font:16px/1.6 system-ui,-apple-system,'Segoe UI',sans-serif}
-main{max-width:520px;margin:8vh auto;background:#FBFCFE;border:1px solid #C9D6E6;border-radius:12px;padding:28px}
-h1{font-size:22px;margin:0 0 10px}p{margin:0 0 14px}button{font:700 15px system-ui;border:0;border-radius:999px;padding:12px 22px;cursor:pointer;background:#C73A26;color:#fff}
-button.quiet{background:transparent;color:#14233A;border:1.5px solid #C9D6E6;font-weight:500}form{display:inline-block;margin:0 8px 8px 0}`;
-
-const page = (title, body, status = 200) =>
-  new Response(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(title)}</title><style>${STYLE}</style></head><body><main>${body}</main></body></html>`,
-    { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'" } },
-  );
-
+const MIN = 60 * 1000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+const COOKIE = 'ltf_session';
 const ERASE = `status=?, email=NULL, subject_enc=NULL, body_enc=NULL`;
 
-/* ---------- create a letter ---------- */
-export async function createLetter(request, env, now = Date.now()) {
-  const raw = await request.text();
-  if (raw.length > SETTINGS.maxBodyBytes) return json({ ok: false, error: 'That letter is too long to send.' }, 413);
-  let data;
-  try { data = JSON.parse(raw); } catch { return json({ ok: false, error: 'Please fill in the form.' }, 400); }
+const json = (obj, status = 200, headers = {}) =>
+  new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
+const fail = (error, status = 400) => json({ ok: false, error }, status);
 
-  const v = validateLetter(data, env, now);
-  if (v.bot) return json({ ok: true, message: 'Check your inbox to confirm your letter.' }); // say nothing to bots
-  if (!v.ok) return json({ ok: false, error: v.error }, 400);
+/* ---------- small helpers ---------- */
+async function readJson(request) {
+  const raw = await request.text();
+  if (raw.length > SETTINGS.maxBodyBytes) return { err: fail('That is too long to send.', 413) };
+  try { return { data: JSON.parse(raw) }; } catch { return { err: fail('Please fill in the form.') }; }
+}
+
+function sameOrigin(request, env) {
+  const origin = request.headers.get('origin');
+  if (!origin || !env.SITE_URL) return true; // browsers always send it on form and fetch posts
+  try { return origin === new URL(env.SITE_URL).origin; } catch { return true; }
+}
+
+async function hit(env, key, windowMs, limit, now) {
+  const w = Math.floor(now / windowMs);
+  await env.DB.prepare('INSERT INTO rate_limits (k, w, n) VALUES (?, ?, 1) ON CONFLICT (k, w) DO UPDATE SET n = n + 1').bind(key, w).run();
+  const r = await env.DB.prepare('SELECT n FROM rate_limits WHERE k = ? AND w = ?').bind(key, w).first();
+  return r.n <= limit;
+}
+
+const clientIp = (request) => request.headers.get('cf-connecting-ip') || 'unknown';
+
+function sessionCookie(value, request, maxAgeSeconds) {
+  const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
+  return `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${secure}`;
+}
+
+function readCookie(request, name) {
+  const m = (request.headers.get('cookie') || '').match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
+  return m ? m[1] : null;
+}
+
+async function currentUser(request, env, now = Date.now()) {
+  const token = readCookie(request, COOKIE);
+  if (!token || token.length > 100) return null;
+  return env.DB.prepare(
+    `SELECT u.id, u.email, u.name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?`,
+  ).bind(await sha256Hex(token), now).first();
+}
+
+/* ---------- accounts ---------- */
+export async function authStart(request, env, now = Date.now()) {
+  const { data, err } = await readJson(request);
+  if (err) return err;
+  if (data.website) return json({ ok: true }); // a bot filled the hidden field; say nothing
+  const email = validateEmail(data.email);
+  if (!email) return fail('Please enter a valid email address.');
+  const mode = data.mode === 'register' ? 'register' : 'login';
+  let name = null;
+  if (mode === 'register') {
+    name = validateName(data.name);
+    if (!name) return fail('Please tell us your name.');
+    if (data.agree !== true) return fail('Please confirm you are 18 or older and agree to the Terms and Privacy Notice.');
+  }
+
+  const ipOk = await hit(env, 'ip:' + (await sha256Hex(clientIp(request))), HOUR, SETTINGS.authPerIpPerHour, now);
+  const emailOk = await hit(env, 'em:' + (await sha256Hex(email)), HOUR, SETTINGS.authPerEmailPerHour, now);
+  if (!ipOk || !emailOk) return fail('Too many attempts. Please try again in an hour.', 429);
+
+  const existing = await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
+  if (mode === 'login' && !existing) return json({ ok: true }); // same answer either way, so addresses cannot be probed
+
+  const code = randomCode();
+  await env.DB.prepare('DELETE FROM login_codes WHERE email = ?').bind(email).run();
+  await env.DB.prepare('INSERT INTO login_codes (id, email, name, code_hash, expires_at, attempts, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)')
+    .bind(crypto.randomUUID(), email, existing ? null : name, await sha256Hex(`${email}:${code}`), now + SETTINGS.codeValidMinutes * MIN, now).run();
+
+  const mail = codeEmail({ code, name: existing ? null : name });
+  if (!(await sendEmail(env, { to: email, ...mail }))) {
+    await env.DB.prepare('DELETE FROM login_codes WHERE email = ?').bind(email).run();
+    return fail('We could not send the email. Please check the address and try again.', 502);
+  }
+  return json({ ok: true });
+}
+
+export async function authVerify(request, env, now = Date.now()) {
+  const { data, err } = await readJson(request);
+  if (err) return err;
+  const email = validateEmail(data.email);
+  const code = String(data.code || '').replace(/\s/g, '');
+  if (!email || !/^\d{6}$/.test(code)) return fail('Please enter the 6-digit code from your email.');
+  if (!(await hit(env, 'vip:' + (await sha256Hex(clientIp(request))), HOUR, SETTINGS.verifyPerIpPerHour, now))) return fail('Too many attempts. Please try again in an hour.', 429);
+
+  const bad = 'That code is not valid or has expired. Please request a new one.';
+  const row = await env.DB.prepare('SELECT * FROM login_codes WHERE email = ? ORDER BY created_at DESC LIMIT 1').bind(email).first();
+  if (!row || row.expires_at < now || row.attempts >= SETTINGS.codeMaxAttempts) return fail(bad);
+  await env.DB.prepare('UPDATE login_codes SET attempts = attempts + 1 WHERE id = ?').bind(row.id).run();
+  if (!safeEqual(row.code_hash, await sha256Hex(`${email}:${code}`))) return fail('That code is not right. Please check it and try again.');
+
+  await env.DB.prepare('DELETE FROM login_codes WHERE email = ?').bind(email).run();
+  let user = await env.DB.prepare('SELECT id, email, name FROM users WHERE email = ?').bind(email).first();
+  if (!user) {
+    if (!row.name) return fail(bad);
+    user = { id: crypto.randomUUID(), email, name: row.name };
+    await env.DB.prepare('INSERT INTO users (id, email, name, created_at, last_login_at) VALUES (?, ?, ?, ?, ?)').bind(user.id, email, user.name, now, now).run();
+  } else {
+    await env.DB.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').bind(now, user.id).run();
+  }
+
+  const token = newToken();
+  const days = SETTINGS.sessionDays;
+  await env.DB.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)').bind(await sha256Hex(token), user.id, now, now + days * DAY).run();
+  return json({ ok: true, user: { name: user.name, email: user.email } }, 200, { 'set-cookie': sessionCookie(token, request, days * 86400) });
+}
+
+export async function authLogout(request, env) {
+  const token = readCookie(request, COOKIE);
+  if (token) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256Hex(token)).run();
+  return json({ ok: true }, 200, { 'set-cookie': sessionCookie('', request, 0) });
+}
+
+async function activeCount(env, userId) {
+  const r = await env.DB.prepare(`SELECT COUNT(*) AS c FROM letters WHERE user_id = ? AND status IN ('scheduled','sending')`).bind(userId).first();
+  return r.c;
+}
+
+export async function me(request, env, now) {
+  const user = await currentUser(request, env, now);
+  if (!user) return fail('Please sign in.', 401);
+  const plan = PLANS[planFor(env, user)];
+  return json({ ok: true, user: { name: user.name, email: user.email }, plan: { name: planFor(env, user), maxActiveLetters: plan.maxActiveLetters, maxYearsAhead: plan.maxYearsAhead, maxMessageChars: plan.maxMessageChars, minMessageChars: plan.minMessageChars }, active: await activeCount(env, user.id) });
+}
+
+export async function deleteAccount(request, env, now = Date.now()) {
+  const user = await currentUser(request, env, now);
+  if (!user) return fail('Please sign in.', 401);
+  await env.DB.prepare(`UPDATE letters SET ${ERASE} WHERE user_id = ? AND status IN ('scheduled','sending','failed')`).bind('deleted', user.id).run();
+  await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id).run();
+  await env.DB.prepare('DELETE FROM login_codes WHERE email = ?').bind(user.email).run();
+  await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id).run();
+  return json({ ok: true }, 200, { 'set-cookie': sessionCookie('', request, 0) });
+}
+
+/* ---------- letters ---------- */
+export async function listLetters(request, env, now) {
+  const user = await currentUser(request, env, now);
+  if (!user) return fail('Please sign in.', 401);
+  const rows = await env.DB.prepare(
+    `SELECT id, subject_enc, deliver_at, tz_offset, created_at, status, sent_at FROM letters WHERE user_id = ? AND status != 'deleted' ORDER BY deliver_at`,
+  ).bind(user.id).all();
+  const letters = [];
+  for (const r of rows.results) {
+    let subject = null;
+    if (r.subject_enc) { try { subject = await decryptText(r.subject_enc, env.ENCRYPTION_KEY); } catch { subject = null; } }
+    letters.push({ id: r.id, subject, deliverAt: r.deliver_at, tzOffset: r.tz_offset, createdAt: r.created_at, status: r.status, sentAt: r.sent_at });
+  }
+  return json({ ok: true, letters });
+}
+
+export async function createLetter(request, env, now = Date.now()) {
+  const user = await currentUser(request, env, now);
+  if (!user) return fail('Please sign in.', 401);
+  const { data, err } = await readJson(request);
+  if (err) return err;
+  const plan = PLANS[planFor(env, user)];
+  const v = validateLetter(data, plan, now);
+  if (!v.ok) return fail(v.error);
   const L = v.value;
 
-  const cap = Number(env.MAX_NEW_PER_DAY || 200);
-  const recent = await env.DB.prepare('SELECT COUNT(*) AS c FROM letters WHERE created_at > ?').bind(now - 24 * HOUR).first();
-  if (recent.c >= cap) return json({ ok: false, error: 'We are receiving a lot of letters right now. Please try again tomorrow.' }, 429);
-
-  const active = await env.DB.prepare(`SELECT COUNT(*) AS c, SUM(status='pending') AS p FROM letters WHERE email = ? AND status IN ('pending','scheduled')`).bind(L.email).first();
-  if ((active.p || 0) >= SETTINGS.maxPendingPerEmail) return json({ ok: false, error: 'Please confirm your earlier letters first. Check your inbox.' }, 429);
-  if (active.c >= L.plan.maxActiveLetters) return json({ ok: false, error: `You already have ${L.plan.maxActiveLetters} letters waiting. You can write more after one is delivered.` }, 429);
+  if (!(await hit(env, 'let:' + user.id, DAY, SETTINGS.lettersPerUserPerDay, now))) return fail('You have written a lot of letters today. Please come back tomorrow.', 429);
+  if ((await activeCount(env, user.id)) >= plan.maxActiveLetters) return fail(`You already have ${plan.maxActiveLetters} letters waiting. You can write more after one is delivered or deleted.`, 429);
 
   const id = crypto.randomUUID();
-  const token = newToken();
-  await env.DB.prepare(
-    `INSERT INTO letters (id,email,subject_enc,body_enc,deliver_at,tz_offset,created_at,status,token_hash) VALUES (?,?,?,?,?,?,?,'pending',?)`,
-  ).bind(id, L.email, await encryptText(L.subject, env.ENCRYPTION_KEY), await encryptText(L.message, env.ENCRYPTION_KEY), L.deliverAt, L.tzOffset, now, await sha256Hex(token)).run();
-
-  const mail = confirmEmail({ manageUrl: `${env.SITE_URL}/api/manage?t=${token}`, deliverAt: L.deliverAt, tzOffset: L.tzOffset });
-  const sent = await sendEmail(env, { to: L.email, ...mail });
-  if (!sent) {
-    await env.DB.prepare(`UPDATE letters SET ${ERASE} WHERE id=?`).bind('deleted', id).run();
-    return json({ ok: false, error: 'We could not send the confirmation email. Please check the address and try again.' }, 502);
-  }
-  return json({ ok: true, message: 'Check your inbox to confirm your letter.' });
+  await env.DB.prepare(`INSERT INTO letters (id, user_id, email, subject_enc, body_enc, deliver_at, tz_offset, created_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'scheduled')`)
+    .bind(id, user.id, user.email, await encryptText(L.subject, env.ENCRYPTION_KEY), await encryptText(L.message, env.ENCRYPTION_KEY), L.deliverAt, L.tzOffset, now).run();
+  return json({ ok: true, letter: { id, deliverAt: L.deliverAt, tzOffset: L.tzOffset } }, 201);
 }
 
-/* ---------- manage / confirm / delete ---------- */
-async function findByToken(env, token) {
-  if (!token || token.length < 20 || token.length > 100) return null;
-  return env.DB.prepare('SELECT id,status,deliver_at,tz_offset,created_at FROM letters WHERE token_hash = ?').bind(await sha256Hex(token)).first();
-}
-const forms = (token, confirm) =>
-  `${confirm ? `<form method="post" action="/api/confirm"><input type="hidden" name="t" value="${escapeHtml(token)}"><button>Yes, schedule my letter</button></form>` : ''}<form method="post" action="/api/delete"><input type="hidden" name="t" value="${escapeHtml(token)}"><button class="quiet">Delete this letter</button></form>`;
-const GONE = () => page('Letter not found', '<h1>This link is no longer valid</h1><p>The letter may already have been delivered or deleted.</p>', 404);
-
-export async function managePage(url, env, now = Date.now()) {
-  const token = url.searchParams.get('t') || '';
-  const row = await findByToken(env, token);
-  if (!row) return GONE();
-  const when = prettyDate(row.deliver_at, row.tz_offset);
-  if (row.status === 'pending') {
-    if (row.created_at < now - SETTINGS.pendingExpiryHours * HOUR) return GONE();
-    return page('Confirm your letter', `<h1>Confirm your letter</h1><p>It will be delivered on <strong>${escapeHtml(when)}</strong>.</p>${forms(token, true)}`);
-  }
-  if (row.status === 'scheduled' || row.status === 'sending') return page('Your letter', `<h1>Your letter is sealed</h1><p>It will arrive on <strong>${escapeHtml(when)}</strong>. You can delete it any time before then.</p>${forms(token, false)}`);
-  if (row.status === 'sent') return page('Delivered', '<h1>This letter was delivered</h1><p>It has been erased from our system. Check your inbox for the email.</p>');
-  return GONE();
+export async function deleteLetter(request, env, id, now) {
+  const user = await currentUser(request, env, now);
+  if (!user) return fail('Please sign in.', 401);
+  const r = await env.DB.prepare(`UPDATE letters SET ${ERASE} WHERE id = ? AND user_id = ? AND status IN ('scheduled','failed')`).bind('deleted', id, user.id).run();
+  if (r.meta.changes) return json({ ok: true });
+  const row = await env.DB.prepare('SELECT status FROM letters WHERE id = ? AND user_id = ?').bind(id, user.id).first();
+  if (row && row.status === 'sending') return fail('This letter is being delivered right now.', 409);
+  return fail('That letter was not found.', 404);
 }
 
-export async function confirmLetter(request, env, now = Date.now()) {
-  const token = String((await request.formData()).get('t') || '');
-  const row = await findByToken(env, token);
-  if (!row || row.status !== 'pending' || row.created_at < now - SETTINGS.pendingExpiryHours * HOUR) return GONE();
-  await env.DB.prepare(`UPDATE letters SET status='scheduled' WHERE id=? AND status='pending'`).bind(row.id).run();
-  return page('Sealed', `<h1>Your letter is sealed</h1><p>It will arrive on <strong>${escapeHtml(prettyDate(row.deliver_at, row.tz_offset))}</strong>. Thank you for writing it.</p>`);
-}
-
-export async function deleteLetter(request, env) {
-  const token = String((await request.formData()).get('t') || '');
-  const row = await findByToken(env, token);
-  if (!row || !['pending', 'scheduled'].includes(row.status)) return GONE();
-  await env.DB.prepare(`UPDATE letters SET ${ERASE} WHERE id=?`).bind('deleted', row.id).run();
-  return page('Deleted', '<h1>Your letter has been deleted</h1><p>It has been erased from our system.</p>');
-}
-
-/* ---------- scheduled delivery (runs every hour) ---------- */
+/* ---------- scheduled work (runs every hour) ---------- */
 export async function deliverDue(env, now = Date.now()) {
-  await env.DB.prepare(`UPDATE letters SET ${ERASE} WHERE status='pending' AND created_at < ?`).bind('deleted', now - SETTINGS.pendingExpiryHours * HOUR).run();
+  // housekeeping
+  await env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now).run();
+  await env.DB.prepare('DELETE FROM login_codes WHERE expires_at < ?').bind(now - HOUR).run();
+  await env.DB.prepare('DELETE FROM rate_limits WHERE w < ?').bind(Math.floor((now - 2 * DAY) / HOUR)).run();
 
   const due = await env.DB.prepare(
-    `SELECT id,email,subject_enc,body_enc,tz_offset,created_at,attempts FROM letters
-     WHERE (status='scheduled' OR (status='sending' AND claimed_at < ?)) AND deliver_at <= ?
+    `SELECT id, email, subject_enc, body_enc, tz_offset, created_at, attempts FROM letters
+     WHERE (status = 'scheduled' OR (status = 'sending' AND claimed_at < ?)) AND deliver_at <= ?
      ORDER BY deliver_at LIMIT ?`,
   ).bind(now - SETTINGS.claimTimeoutMs, now, SETTINGS.batchSize).all();
 
   let sent = 0, failed = 0;
   for (const row of due.results) {
-    const claim = await env.DB.prepare(`UPDATE letters SET status='sending', claimed_at=? WHERE id=? AND (status='scheduled' OR (status='sending' AND claimed_at < ?))`).bind(now, row.id, now - SETTINGS.claimTimeoutMs).run();
+    const claim = await env.DB.prepare(`UPDATE letters SET status = 'sending', claimed_at = ? WHERE id = ? AND (status = 'scheduled' OR (status = 'sending' AND claimed_at < ?))`)
+      .bind(now, row.id, now - SETTINGS.claimTimeoutMs).run();
     if (!claim.meta.changes) continue; // another run took it
     let ok = false;
     try {
@@ -123,31 +223,53 @@ export async function deliverDue(env, now = Date.now()) {
       console.error('delivery error', e.message);
     }
     if (ok) {
-      await env.DB.prepare(`UPDATE letters SET ${ERASE}, sent_at=? WHERE id=?`).bind('sent', now, row.id).run();
+      await env.DB.prepare(`UPDATE letters SET ${ERASE}, sent_at = ? WHERE id = ?`).bind('sent', now, row.id).run();
       sent++;
     } else {
       const attempts = row.attempts + 1;
-      await env.DB.prepare(`UPDATE letters SET status=?, attempts=? WHERE id=?`).bind(attempts >= SETTINGS.maxAttempts ? 'failed' : 'scheduled', attempts, row.id).run();
+      await env.DB.prepare('UPDATE letters SET status = ?, attempts = ? WHERE id = ?').bind(attempts >= SETTINGS.maxAttempts ? 'failed' : 'scheduled', attempts, row.id).run();
       failed++;
     }
   }
   return { sent, failed };
 }
 
-/* ---------- entry points ---------- */
+/* ---------- routing ---------- */
+const PAGE_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
+async function servePage(request, env) {
+  const res = await env.ASSETS.fetch(request);
+  const headers = new Headers(res.headers);
+  headers.set('x-content-type-options', 'nosniff');
+  headers.set('referrer-policy', 'strict-origin-when-cross-origin');
+  headers.set('x-frame-options', 'DENY');
+  if ((headers.get('content-type') || '').includes('text/html')) headers.set('content-security-policy', PAGE_CSP);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    const path = url.pathname;
+    const method = request.method;
     try {
-      if (url.pathname === '/api/letters' && request.method === 'POST') return await createLetter(request, env);
-      if (url.pathname === '/api/manage' && request.method === 'GET') return await managePage(url, env);
-      if (url.pathname === '/api/confirm' && request.method === 'POST') return await confirmLetter(request, env);
-      if (url.pathname === '/api/delete' && request.method === 'POST') return await deleteLetter(request, env);
-      if (url.pathname.startsWith('/api/')) return json({ ok: false, error: 'Not found' }, 404);
-      return env.ASSETS.fetch(request);
+      if (path.startsWith('/api/')) {
+        if (method !== 'GET' && method !== 'HEAD' && !sameOrigin(request, env)) return fail('Request blocked.', 403);
+        if (path === '/api/me' && method === 'GET') return await me(request, env);
+        if (path === '/api/auth/start' && method === 'POST') return await authStart(request, env);
+        if (path === '/api/auth/verify' && method === 'POST') return await authVerify(request, env);
+        if (path === '/api/auth/logout' && method === 'POST') return await authLogout(request, env);
+        if (path === '/api/account/delete' && method === 'POST') return await deleteAccount(request, env);
+        if (path === '/api/letters' && method === 'GET') return await listLetters(request, env);
+        if (path === '/api/letters' && method === 'POST') return await createLetter(request, env);
+        const m = path.match(/^\/api\/letters\/([0-9a-f-]{36})$/);
+        if (m && method === 'DELETE') return await deleteLetter(request, env, m[1]);
+        return fail('Not found', 404);
+      }
+      return await servePage(request, env);
     } catch (e) {
       console.error('request error', e.message);
-      return json({ ok: false, error: 'Something went wrong on our side. Please try again in a moment.' }, 500);
+      return fail('Something went wrong on our side. Please try again in a moment.', 500);
     }
   },
   async scheduled(event, env, ctx) {

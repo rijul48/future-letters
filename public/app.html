@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My letters | Letters to the Future</title>
+<meta name="description" content="Write a new letter and see the letters waiting for their day.">
+<meta name="robots" content="noindex">
+<meta property="og:title" content="My letters | Letters to the Future">
+<meta property="og:description" content="Write a new letter and see the letters waiting for their day.">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#E8EFF7">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Young+Serif&family=Caveat:wght@600&display=swap">
+<link rel="stylesheet" href="/site.css">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="wrap">
+<header class="site-header">
+  <a class="brand" href="/"><span class="stamp-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg></span><span>Letters to the Future</span></a>
+  <nav class="nav" aria-label="Main">
+    <a class="link" href="/#how">How it works</a>
+    <a class="link" href="/#promise">Privacy promise</a>
+    <a class="link" href="/#faq">FAQ</a>
+    <a class="btn small" id="navAuth" href="/signin">Sign in</a>
+  </nav>
+</header>
+
+<main id="main">
+  <p class="error" id="loadError" role="alert" hidden style="margin-top:30px">We could not load your account. Please refresh the page, or <a href="/signin">sign in again</a>.</p>
+  <div class="dash" id="app" hidden>
+    <div class="dash-head">
+      <div>
+        <p class="hand">Welcome back,</p>
+        <h1 id="hello" style="font-size:clamp(30px,5vw,44px)"></h1>
+        <p class="muted" id="planNote"></p>
+      </div>
+      <nav class="jump" aria-label="On this page"><a class="chip" href="#write" style="text-decoration:none">Write</a><a class="chip" href="#letters" style="text-decoration:none">My letters</a><a class="chip" href="#account" style="text-decoration:none">Account</a></nav>
+    </div>
+
+    <section id="write" aria-labelledby="w-h">
+      <h2 id="w-h">Write a letter</h2>
+      <div class="airmail"><div class="paper">
+        <form id="form" novalidate>
+          <div class="stack">
+            <div class="field">
+              <span class="label" id="dateLabel">Deliver on</span>
+              <div class="row" role="group" aria-label="Quick choices">
+                <button type="button" class="chip" data-months="6">In 6 months</button>
+                <button type="button" class="chip" data-months="12">In 1 year</button>
+                <button type="button" class="chip" data-months="36">In 3 years</button>
+                <button type="button" class="chip" data-months="60">In 5 years</button>
+              </div>
+              <input id="date" type="date" aria-labelledby="dateLabel">
+              <p class="help" id="tzNote">It will arrive around 9:00 am your time.</p>
+            </div>
+            <div class="field">
+              <label class="label" for="subject">Subject</label>
+              <input id="subject" type="text" maxlength="120" placeholder="A letter from your past self" autocomplete="off">
+            </div>
+            <div class="field">
+              <label class="label" for="message">Your letter</label>
+              <textarea id="message" maxlength="8000" placeholder="Dear future me,"></textarea>
+              <div class="row" role="group" aria-label="Writing prompts">
+                <button type="button" class="chip" data-prompt="Where am I in life right now?">Where am I right now?</button>
+                <button type="button" class="chip" data-prompt="What am I afraid of, and what am I proud of?">Fears and pride</button>
+                <button type="button" class="chip" data-prompt="What do I hope has changed by the time you read this?">What I hope for</button>
+                <button type="button" class="chip" data-prompt="The people who matter to me today are...">People who matter</button>
+              </div>
+              <div class="meta"><span>Write in any language. Your draft is kept on this device until you seal it.</span><span id="count" aria-live="polite">0 / 8000</span></div>
+            </div>
+            <p class="error" id="error" role="alert" hidden></p>
+            <button class="btn" id="send" type="submit" style="align-self:flex-start">Seal and send to the future</button>
+          </div>
+        </form>
+        <div class="sealed" id="sealed" hidden>
+          <svg class="seal-art" viewBox="0 -40 220 200" aria-hidden="true">
+            <rect class="s-body" x="10" y="30" width="200" height="120" rx="8"/>
+            <path class="s-v" d="M10 150 L85 90 M210 150 L135 90"/>
+            <path class="s-flap" d="M10 30 L110 100 L210 30 Z"/>
+            <circle class="s-wax" cx="110" cy="100" r="18"/>
+            <text class="s-mark" x="110" y="107">F</text>
+          </svg>
+          <p class="hand" style="font-size:30px;line-height:1">Sealed.</p>
+          <h3>Your letter is on its way to the future</h3>
+          <p class="muted" id="sealedDate"></p>
+          <div class="row" style="margin-top:6px"><button class="btn" type="button" id="writeAnother">Write another</button><a class="btn ghost" href="#letters">See my letters</a></div>
+        </div>
+      </div></div>
+    </section>
+
+    <section id="letters" aria-labelledby="l-h">
+      <h2 id="l-h">My letters</h2>
+      <div class="list" id="list"><p class="muted">Loading...</p></div>
+    </section>
+
+    <section id="account" class="account" aria-labelledby="a-h">
+      <h2 id="a-h">Account</h2>
+      <p class="muted">Signed in as <strong id="accEmail"></strong>. Letters are delivered to this address.</p>
+      <div class="row">
+        <button class="btn ghost small" type="button" id="signOut">Sign out</button>
+        <button class="btn danger small" type="button" id="askDelete">Delete my account</button>
+      </div>
+      <div id="confirmDelete" hidden class="stack" style="gap:12px">
+        <p>This erases your account and every waiting letter. It cannot be undone.</p>
+        <div class="row"><button class="btn danger small" type="button" id="doDelete">Yes, delete everything</button><button class="btn ghost small" type="button" id="cancelDelete">Keep my account</button></div>
+        <p class="error" id="delError" role="alert" hidden></p>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <span>Letters to the Future &middot; a ThoughtsTalk project</span>
+  <nav aria-label="Footer"><a href="/">Home</a><a href="/signin?mode=register">Write a letter</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></nav>
+  <span>Built in India 🇮🇳 &middot; © 2026 Crafted with care.</span>
+</footer>
+</div>
+<script src="/site.js" defer></script>
+<script src="/app.js" defer></script>
+</body>
+</html>

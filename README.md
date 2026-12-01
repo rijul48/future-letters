@@ -4,16 +4,17 @@ Write a letter today. It is emailed to you on the date you choose.
 One Cloudflare Worker serves the page (`public/`) and the API (`src/`), with D1 for storage and Resend for email.
 
 ## How it works
-1. `POST /api/letters` validates the letter, encrypts subject and body (AES-GCM), stores it as `pending`, and emails a confirm link.
-2. The link opens a page with a button. Only the button press confirms (so email scanners cannot confirm or delete by accident).
-3. An hourly cron (`scheduled()`) delivers due letters around 9:00 in the writer's own time zone, then erases the address, subject and body.
-4. Unconfirmed letters are erased after 48 hours. A letter can be deleted any time from the link.
+- **Pages** (`public/`): home, sign in or register, dashboard, privacy, terms and a 404 page. No framework and no build step.
+- **Accounts:** no passwords. A person enters their email and gets a 6-digit code (valid 10 minutes, 5 tries). A first code creates the account. Sessions are an HttpOnly cookie, stored hashed, valid 30 days.
+- **Letters:** subject and body are encrypted (AES-GCM) before they reach the database. A letter is scheduled straight away because the account email is already verified.
+- **Delivery:** an hourly cron (`scheduled()`) emails due letters around 9:00 in the writer's own time zone, retries up to 5 times, then erases the address, subject and body. Deleting a letter or the account erases the same way.
+- **Safety:** rate limits on codes and letters, a hidden honeypot field, same-site checks on every write, and a strict content security policy on pages.
 
 ## Run the tests (no account needed)
 ```
 npm test
 ```
-Needs Node 22 or newer. The tests cover validation, encryption, the full write-confirm-deliver-erase journey, retries, limits and deletion.
+Needs Node 22 or newer. The tests cover sign-in and its safety limits, encryption, the write-deliver-erase journey, retries, deletion, and a check that no page has a dead link.
 
 ## Deploy, step by step
 1. `npm install`
@@ -33,10 +34,13 @@ Try it end to end with your own email before sharing the link. For local testing
 ## Where to extend
 - `src/config.js`: every limit and plan. Add a `plus` plan and teach `planFor()` who has it.
 - `src/lib.js`: validation, crypto and email templates.
-- `src/index.js`: routes and the hourly delivery job.
+- `src/index.js`: routes, accounts and the hourly delivery job.
+- `public/`: the pages. Edit the HTML directly.
 - Ideas ready to plug in: paid plan via Razorpay, letters on a repeating date, photo attachments (R2 storage), more languages for the page and emails, a Cloudflare Turnstile check on the form.
 
 ## Before a public launch
 - Have the terms and privacy text reviewed (the plain-language terms on the page are a draft).
 - Check your Resend plan limits, and set `MAX_NEW_PER_DAY` to match.
 - Keep a backup of `ENCRYPTION_KEY` somewhere safe and separate from the code.
+- Add your business name, contact address and grievance contact to `public/privacy.html` and `public/terms.html`, and have them checked by a lawyer.
+- After you pick a final web address, add a `Sitemap:` line to `public/robots.txt`.

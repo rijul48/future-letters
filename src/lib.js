@@ -1,4 +1,4 @@
-import { PLANS, SETTINGS, planFor } from './config.js';
+import { SETTINGS } from './config.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const DAY = 24 * 60 * 60 * 1000;
@@ -26,13 +26,17 @@ export function prettyDate(ms, tzOffset) {
 }
 
 /* ---------- validation ---------- */
-export function validateLetter(input, env = {}, now = Date.now()) {
-  if (!input || typeof input !== 'object') return { ok: false, error: 'Please fill in the form.' };
-  if (input.website) return { ok: false, bot: true, error: 'Something went wrong. Please try again.' };
+export function validateEmail(raw) {
+  const email = String(raw || '').trim().toLowerCase();
+  return email.length <= 254 && EMAIL_RE.test(email) ? email : null;
+}
+export function validateName(raw) {
+  const name = String(raw || '').replace(/\s+/g, ' ').trim();
+  return name.length >= 1 && name.length <= SETTINGS.maxNameChars && !/[\u0000-\u001f<>]/.test(name) ? name : null;
+}
 
-  const email = String(input.email || '').trim().toLowerCase();
-  if (email.length > 254 || !EMAIL_RE.test(email)) return { ok: false, error: 'Please enter a valid email address.' };
-  const plan = PLANS[planFor(env, email)];
+export function validateLetter(input, plan, now = Date.now()) {
+  if (!input || typeof input !== 'object') return { ok: false, error: 'Please fill in the form.' };
 
   const message = String(input.message || '').trim();
   if (message.length < plan.minMessageChars) return { ok: false, error: `Your letter needs at least ${plan.minMessageChars} characters.` };
@@ -48,13 +52,11 @@ export function validateLetter(input, env = {}, now = Date.now()) {
   const tzOffset = Number(input.tzOffset);
   if (!Number.isInteger(tzOffset) || Math.abs(tzOffset) > 840) return { ok: false, error: 'We could not read your time zone. Please reload the page.' };
 
-  if (input.consent !== true) return { ok: false, error: 'Please tick the box to continue.' };
-
   if (date <= localDateString(now, tzOffset)) return { ok: false, error: 'Please choose a date from tomorrow onwards.' };
   const deliverAt = computeDeliverAt(date, tzOffset);
   if (deliverAt > now + plan.maxYearsAhead * 366 * DAY) return { ok: false, error: `Letters can be scheduled up to ${plan.maxYearsAhead} years ahead.` };
 
-  return { ok: true, value: { email, subject, message, deliverAt, tzOffset, plan: plan } };
+  return { ok: true, value: { subject, message, deliverAt, tzOffset } };
 }
 
 /* ---------- crypto ---------- */
@@ -95,6 +97,20 @@ export async function sha256Hex(s) {
   return [...d].map((x) => x.toString(16).padStart(2, '0')).join('');
 }
 
+export function randomCode() {
+  const a = new Uint32Array(1);
+  const limit = 4294967296 - (4294967296 % 1000000); // avoids bias
+  let x;
+  do { crypto.getRandomValues(a); x = a[0]; } while (x >= limit);
+  return String(x % 1000000).padStart(6, '0');
+}
+export function safeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let r = 0;
+  for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
+
 /* ---------- email ---------- */
 const shell = (inner) => `<!doctype html><html><body style="margin:0;padding:24px;background:#EEF3F8;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;color:#14233A">
 <div style="max-width:560px;margin:0 auto;border-radius:6px;padding:6px;background:repeating-linear-gradient(135deg,#D9442F 0 14px,#fff 14px 28px,#2F5DA8 28px 42px,#fff 42px 56px)">
@@ -102,15 +118,15 @@ const shell = (inner) => `<!doctype html><html><body style="margin:0;padding:24p
 <p style="margin:28px 0 0;font-size:13px;color:#4B5B73">${escapeHtml(SETTINGS.brand)} &middot; ${escapeHtml(SETTINGS.family)}</p>
 </div></div></body></html>`;
 
-export function confirmEmail({ manageUrl, deliverAt, tzOffset }) {
-  const when = prettyDate(deliverAt, tzOffset);
+export function codeEmail({ code, name }) {
+  const hi = name ? `Hello ${escapeHtml(name)},` : 'Hello,';
   return {
-    subject: 'Please confirm your letter',
-    html: shell(`<h1 style="font-size:22px;margin:0 0 12px">One last step</h1>
-<p>Your letter is ready to be sealed for <strong>${escapeHtml(when)}</strong>. It is not scheduled until you confirm.</p>
-<p><a href="${escapeHtml(manageUrl)}" style="display:inline-block;background:#C73A26;color:#fff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:700">Confirm my letter</a></p>
-<p style="font-size:14px;color:#4B5B73">If you did not write a letter, ignore this email and it will be erased within ${SETTINGS.pendingExpiryHours} hours. You can also delete it from the same link.</p>`),
-    text: `Your letter is ready to be sealed for ${when}. Confirm it here: ${manageUrl}\n\nIf you did not write a letter, ignore this email and it will be erased within ${SETTINGS.pendingExpiryHours} hours.`,
+    subject: `${code} is your Letters to the Future code`,
+    html: shell(`<p style="margin:0 0 10px">${hi}</p>
+<p style="margin:0 0 14px">Use this code to sign in. It works for ${SETTINGS.codeValidMinutes} minutes.</p>
+<p style="margin:0 0 18px;font-size:34px;letter-spacing:.3em;font-weight:700;font-family:ui-monospace,Menlo,Consolas,monospace">${escapeHtml(code)}</p>
+<p style="font-size:14px;color:#4B5B73;margin:0">If you did not ask for this, you can ignore this email. Nobody can sign in without the code.</p>`),
+    text: `Your Letters to the Future code is ${code}. It works for ${SETTINGS.codeValidMinutes} minutes.\n\nIf you did not ask for this, you can ignore this email.`,
   };
 }
 
