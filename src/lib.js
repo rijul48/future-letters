@@ -141,15 +141,27 @@ export function deliveryEmail({ subject, message, writtenAt, tzOffset }) {
   };
 }
 
+// Email provider is chosen by EMAIL_PROVIDER ("brevo" by default, or "resend").
+// To add another provider, add a branch here. Nothing else in the app needs to change.
 export async function sendEmail(env, { to, subject, html, text }) {
   if (env.DRY_RUN === 'true') {
     console.log('DRY_RUN: would send an email'); // never log addresses or letter text
     return true;
   }
-  const r = await fetch('https://api.resend.com/emails', {
+  const name = env.FROM_NAME || SETTINGS.brand;
+  const provider = String(env.EMAIL_PROVIDER || 'brevo').toLowerCase();
+  if (provider === 'resend') {
+    const r = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: `${name} <${env.FROM_EMAIL}>`, to: [to], subject, html, text }),
+    });
+    return r.ok;
+  }
+  const r = await fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: env.FROM_EMAIL, to: [to], subject, html, text }),
+    headers: { 'api-key': env.BREVO_API_KEY, 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({ sender: { name, email: env.FROM_EMAIL }, to: [{ email: to }], subject, htmlContent: html, textContent: text }),
   });
-  return r.ok;
+  return r.status === 201 || r.ok;
 }

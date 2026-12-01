@@ -1,7 +1,7 @@
 # Letters to the Future
 
 Write a letter today. It is emailed to you on the date you choose.
-One Cloudflare Worker serves the page (`public/`) and the API (`src/`), with D1 for storage and Resend for email.
+One Cloudflare Worker serves the page (`public/`) and the API (`src/`), with D1 for storage and Brevo for email (Resend also works).
 
 ## How it works
 - **Pages** (`public/`): home, sign in or register, dashboard, privacy, terms and a 404 page. No framework and no build step.
@@ -24,8 +24,8 @@ Needs Node 22 or newer. The tests cover sign-in and its safety limits, encryptio
 5. Make an encryption key and store it. Keep a safe copy: **letters cannot be read without it**.
    - `npm run genkey` prints a key.
    - `npx wrangler secret put ENCRYPTION_KEY` and paste it.
-6. In Resend, verify your sending domain, create an API key, then `npx wrangler secret put RESEND_API_KEY`.
-7. Edit `FROM_EMAIL` and `SITE_URL` in `wrangler.toml` (use an address on your verified domain).
+6. In Brevo, add and verify your sender address (or domain), create an API key, then `npx wrangler secret put BREVO_API_KEY`. To use Resend instead, set `EMAIL_PROVIDER = "resend"` and store `RESEND_API_KEY`.
+7. Edit `FROM_EMAIL` and `SITE_URL` in `wrangler.toml` (use your verified sender address).
 8. `npx wrangler deploy`
 9. In the Cloudflare dashboard, open the Worker, then Settings, Domains and Routes, and attach your address (for example `letters.yourdomain.com`).
 
@@ -40,7 +40,7 @@ Try it end to end with your own email before sharing the link. For local testing
 
 ## Before a public launch
 - Have the terms and privacy text reviewed (the plain-language terms on the page are a draft).
-- Check your Resend plan limits, and set `MAX_NEW_PER_DAY` to match.
+- Check your Brevo plan limits, and set `MAX_NEW_PER_DAY` to match.
 - Keep a backup of `ENCRYPTION_KEY` somewhere safe and separate from the code.
 - Add your business name, contact address and grievance contact to `public/privacy.html` and `public/terms.html`, and have them checked by a lawyer.
 - After you pick a final web address, add a `Sitemap:` line to `public/robots.txt`.

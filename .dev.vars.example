@@ -1,4 +1,4 @@
 # Copy this file to .dev.vars for local testing. Never commit .dev.vars.
-RESEND_API_KEY=re_xxxxxxxxxxxx
+BREVO_API_KEY=xkeysib-xxxxxxxxxxxx
 ENCRYPTION_KEY=put-a-32-byte-base64-key-here
 DRY_RUN=true

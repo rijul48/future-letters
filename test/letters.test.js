@@ -12,11 +12,18 @@ const FREE = PLANS.free;
 const L = (o = {}) => ({ subject: 'Hello', message: 'Dear me, I hope you are well and happy.', date: '2027-01-15', tzOffset: -330, ...o });
 
 function makeEnv() {
-  return { DB: makeDB(), ENCRYPTION_KEY: KEY, RESEND_API_KEY: 'x', FROM_EMAIL: 'L <l@example.com>', SITE_URL: 'https://x.test', ASSETS: { fetch: async () => new Response('<html>asset</html>', { headers: { 'content-type': 'text/html' } }) } };
+  return { DB: makeDB(), ENCRYPTION_KEY: KEY, BREVO_API_KEY: 'k', FROM_EMAIL: 'l@example.com', FROM_NAME: 'Letters', SITE_URL: 'https://x.test', ASSETS: { fetch: async () => new Response('<html>asset</html>', { headers: { 'content-type': 'text/html' } }) } };
 }
 function capture(status = 200) {
   const sent = [];
-  globalThis.fetch = async (url, init) => { sent.push(JSON.parse(init.body)); return new Response('{}', { status }); };
+  globalThis.fetch = async (url, init) => {
+    const b = JSON.parse(init.body);
+    // normalise the two providers into one shape so tests read the same either way
+    sent.push(b.htmlContent !== undefined
+      ? { to: b.to.map((x) => x.email), subject: b.subject, html: b.htmlContent, text: b.textContent, _url: url, _headers: init.headers, _raw: b }
+      : { ...b, _url: url, _headers: init.headers, _raw: b });
+    return new Response('{}', { status: status === 200 ? 201 : status });
+  };
   return sent;
 }
 const req = (path, { method = 'GET', body, cookie, origin, ip } = {}) => new Request('https://x.test' + path, {
@@ -226,4 +233,19 @@ test('pages are served with security headers; housekeeping removes old rows', as
   env.DB.raw.prepare("INSERT INTO sessions VALUES ('h', 'u', 1, 2)").run();
   await deliverDue(env, NOW);
   assert.equal(env.DB.raw.prepare('SELECT COUNT(*) c FROM sessions').get().c, 0);
+});
+
+test('email goes through Brevo by default, and Resend when chosen', async () => {
+  const env = makeEnv(); const sent = capture();
+  await call(env, '/api/auth/start', { method: 'POST', body: { email: 'a@example.com', name: 'A', mode: 'register', agree: true } });
+  assert.equal(sent[0]._url, 'https://api.brevo.com/v3/smtp/email');
+  assert.equal(sent[0]._headers['api-key'], 'k');
+  assert.deepEqual(sent[0]._raw.sender, { name: 'Letters', email: 'l@example.com' });
+  assert.deepEqual(sent[0]._raw.to, [{ email: 'a@example.com' }]);
+
+  const env2 = makeEnv(); env2.EMAIL_PROVIDER = 'resend'; env2.RESEND_API_KEY = 'r';
+  const sent2 = capture();
+  await call(env2, '/api/auth/start', { method: 'POST', body: { email: 'b@example.com', name: 'B', mode: 'register', agree: true } });
+  assert.equal(sent2[0]._url, 'https://api.resend.com/emails');
+  assert.equal(sent2[0].from, 'Letters <l@example.com>');
 });

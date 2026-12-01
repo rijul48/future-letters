@@ -20,8 +20,11 @@ database_name = "future-letters"
 database_id = "REPLACE_WITH_ID_FROM_STEP_3"
 
 [vars]
-# Must be an address on a domain verified in Resend.
-FROM_EMAIL = "Letters to the Future <letters@example.com>"
+# The sender address. In Brevo it must be a verified sender or domain.
+FROM_EMAIL = "letters@example.com"
+FROM_NAME = "Letters to the Future"
+# "brevo" (default) or "resend"
+EMAIL_PROVIDER = "brevo"
 # Your public address, no trailing slash. Used in the links inside emails.
 SITE_URL = "https://future-letters.example.workers.dev"
 # Safety cap: new letters accepted per rolling 24 hours.
