@@ -26,6 +26,6 @@ FROM_NAME = "Letters to the Future"
 # "brevo" (default) or "resend"
 EMAIL_PROVIDER = "brevo"
 # Your public address, no trailing slash. Used in the links inside emails.
-SITE_URL = "https://future-letters.example.workers.dev"
+SITE_URL = "https://future-letters.sambit48.workers.dev"
 # Safety cap: new letters accepted per rolling 24 hours.
 MAX_NEW_PER_DAY = "200"
