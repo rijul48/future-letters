@@ -160,7 +160,7 @@ export async function sendEmail(env, { to, subject, html, text }) {
   }
   const r = await fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST',
-    headers: { 'api-key': env.BREVO_API_KEY, 'content-type': 'application/json', accept: 'application/json' },
+    headers: { 'api-key': String(env.BREVO_API_KEY || '').trim().replace(/^["']|["']$/g, ''), 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify({ sender: { name, email: env.FROM_EMAIL }, to: [{ email: to }], subject, htmlContent: html, textContent: text }),
   });
   if (r.ok) return true;
