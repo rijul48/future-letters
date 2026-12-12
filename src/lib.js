@@ -163,5 +163,11 @@ export async function sendEmail(env, { to, subject, html, text }) {
     headers: { 'api-key': env.BREVO_API_KEY, 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify({ sender: { name, email: env.FROM_EMAIL }, to: [{ email: to }], subject, htmlContent: html, textContent: text }),
   });
-  return r.status === 201 || r.ok;
+  if (r.ok) return true;
+  // Log only Brevo's status and error code/message so a failure can be diagnosed in Cloudflare logs.
+  // Never log the recipient address, the letter text or any key.
+  let detail = '';
+  try { const b = await r.json(); detail = `${b.code || ''} ${b.message || ''}`.trim().slice(0, 200); } catch {}
+  console.error(`Brevo send failed: status ${r.status} ${detail}`);
+  return false;
 }

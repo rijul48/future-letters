@@ -29,3 +29,6 @@ EMAIL_PROVIDER = "brevo"
 SITE_URL = "https://future-letters.sambit48.workers.dev"
 # Safety cap: new letters accepted per rolling 24 hours.
 MAX_NEW_PER_DAY = "200"
+
+[observability]
+enabled = true
