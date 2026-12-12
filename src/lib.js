@@ -71,9 +71,13 @@ function fromB64(b64) {
   for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
   return out;
 }
-async function aesKey(keyB64) {
-  const raw = fromB64(String(keyB64 || ''));
-  if (raw.length !== 32) throw new Error('ENCRYPTION_KEY must be 32 bytes, base64 encoded');
+async function aesKey(secret) {
+  const text = String(secret || '').trim();
+  if (text.length < 24) throw new Error('ENCRYPTION_KEY is missing or too short (use at least 24 random characters)');
+  let raw;
+  try { raw = fromB64(text); } catch { raw = null; }
+  // A key that is already 32 bytes of base64 is used as is; any other long secret is stretched to 32 bytes with SHA-256.
+  if (!raw || raw.length !== 32) raw = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
   return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
 }
 export async function encryptText(text, keyB64) {

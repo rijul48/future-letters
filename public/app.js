@@ -95,8 +95,21 @@
 
   var chips = document.querySelectorAll('[data-months]');
   function markChips() { Array.prototype.forEach.call(chips, function (c) { c.setAttribute('aria-pressed', String(iso(addMonths(+c.getAttribute('data-months'))) === $('date').value)); }); }
-  Array.prototype.forEach.call(chips, function (c) { c.addEventListener('click', function () { $('date').value = iso(addMonths(+c.getAttribute('data-months'))); markChips(); save(); }); });
-  $('date').addEventListener('input', function () { markChips(); save(); });
+  /* The visible date box is dd/mm/yyyy (day first). The hidden #date keeps the ISO value the server expects. */
+  function isoToText(v) { var p = String(v || '').split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : ''; }
+  function textToIso(t) {
+    var m = String(t).match(/^(\d{2})\/(\d{2})\/(\d{4})$/); if (!m) return '';
+    var dd = +m[1], mm = +m[2], yy = +m[3], dt = new Date(Date.UTC(yy, mm - 1, dd));
+    return dt.getUTCFullYear() === yy && dt.getUTCMonth() === mm - 1 && dt.getUTCDate() === dd ? m[3] + '-' + m[2] + '-' + m[1] : '';
+  }
+  function setDate(v) { $('date').value = v || ''; $('dateText').value = isoToText(v); markChips(); }
+  Array.prototype.forEach.call(chips, function (c) { c.addEventListener('click', function () { setDate(iso(addMonths(+c.getAttribute('data-months')))); save(); }); });
+  $('dateText').addEventListener('input', function () {
+    var digits = this.value.replace(/\D/g, '').slice(0, 8), out = digits;
+    if (digits.length > 4) out = digits.slice(0, 2) + '/' + digits.slice(2, 4) + '/' + digits.slice(4);
+    else if (digits.length > 2) out = digits.slice(0, 2) + '/' + digits.slice(2);
+    this.value = out; $('date').value = textToIso(out); markChips(); save();
+  });
 
   Array.prototype.forEach.call(document.querySelectorAll('[data-prompt]'), function (c) {
     c.addEventListener('click', function () {
@@ -114,7 +127,7 @@
   (function load() {
     try {
       var d = JSON.parse(localStorage.getItem(KEY) || 'null');
-      if (d) { $('subject').value = d.s || ''; $('message').value = d.m || ''; if (d.d && d.d >= $('date').min && d.d <= $('date').max) $('date').value = d.d; }
+      if (d) { $('subject').value = d.s || ''; $('message').value = d.m || ''; if (d.d && d.d >= $('date').min && d.d <= $('date').max) setDate(d.d); }
     } catch (e) {}
     count(); markChips();
   })();
@@ -122,7 +135,7 @@
   function fail(msg) { var e = $('error'); e.textContent = msg; e.hidden = false; }
   $('form').addEventListener('submit', function (ev) {
     ev.preventDefault(); $('error').hidden = true;
-    if (!$('date').value) return fail('Please choose a delivery date.');
+    if (!$('date').value) return fail('Please enter the delivery date as dd/mm/yyyy, for example 15/01/2027.');
     if ($('message').value.trim().length < 20) return fail('Your letter needs at least 20 characters.');
     var btn = $('send'); btn.disabled = true; btn.textContent = 'Sealing...';
     api('/api/letters', 'POST', { subject: $('subject').value, message: $('message').value, date: $('date').value, tzOffset: new Date().getTimezoneOffset() })
@@ -138,7 +151,7 @@
       .then(function () { btn.disabled = false; btn.textContent = 'Seal and send to the future'; });
   });
   $('writeAnother').addEventListener('click', function () {
-    $('subject').value = ''; $('message').value = ''; $('date').value = ''; count(); markChips();
+    $('subject').value = ''; $('message').value = ''; setDate(''); count();
     $('sealed').hidden = true; $('form').hidden = false; $('message').focus();
   });
 

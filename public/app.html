@@ -55,16 +55,17 @@
                 <button type="button" class="chip" data-months="36">In 3 years</button>
                 <button type="button" class="chip" data-months="60">In 5 years</button>
               </div>
-              <input id="date" type="date" aria-labelledby="dateLabel">
+              <input id="dateText" type="text" inputmode="numeric" autocomplete="off" maxlength="10" placeholder="dd/mm/yyyy" aria-labelledby="dateLabel">
+              <input id="date" type="date" hidden>
               <p class="help" id="tzNote">It will arrive around 9:00 am your time.</p>
             </div>
             <div class="field">
               <label class="label" for="subject">Subject</label>
-              <input id="subject" type="text" maxlength="120" placeholder="A letter from your past self" autocomplete="off">
+              <input id="subject" type="text" maxlength="120" placeholder="A letter from your past self" autocomplete="off" spellcheck="true" autocorrect="on" autocapitalize="sentences">
             </div>
             <div class="field">
               <label class="label" for="message">Your letter</label>
-              <textarea id="message" maxlength="8000" placeholder="Dear future me,"></textarea>
+              <textarea id="message" maxlength="8000" placeholder="Dear future me," spellcheck="true" autocorrect="on" autocapitalize="sentences"></textarea>
               <div class="row" role="group" aria-label="Writing prompts">
                 <button type="button" class="chip" data-prompt="Where am I in life right now?">Where am I right now?</button>
                 <button type="button" class="chip" data-prompt="What am I afraid of, and what am I proud of?">Fears and pride</button>
