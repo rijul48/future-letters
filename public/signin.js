@@ -69,7 +69,7 @@
     var btn = $('verify'); btn.disabled = true; btn.textContent = 'Checking...';
     api('/api/auth/verify', { email: $('email').value.trim(), code: code })
       .then(function (res) {
-        if (res.ok) return location.replace('/app');
+        if (res.ok) return location.replace(res.j && res.j.isNew ? '/app?welcome=1' : '/app');
         show('error2', res.j.error || 'That code did not work. Please try again.');
         btn.disabled = false; btn.textContent = 'Continue';
       })

@@ -105,7 +105,9 @@ export async function authVerify(request, env, now = Date.now()) {
 
   await env.DB.prepare('DELETE FROM login_codes WHERE email = ?').bind(email).run();
   let user = await env.DB.prepare('SELECT id, email, name FROM users WHERE email = ?').bind(email).first();
+  let isNew = false;
   if (!user) {
+    isNew = true;
     if (!row.name) return fail(bad);
     user = { id: crypto.randomUUID(), email, name: row.name };
     await env.DB.prepare('INSERT INTO users (id, email, name, created_at, last_login_at) VALUES (?, ?, ?, ?, ?)').bind(user.id, email, user.name, now, now).run();
@@ -116,7 +118,7 @@ export async function authVerify(request, env, now = Date.now()) {
   const token = newToken();
   const days = SETTINGS.sessionDays;
   await env.DB.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)').bind(await sha256Hex(token), user.id, now, now + days * DAY).run();
-  return json({ ok: true, user: { name: user.name, email: user.email } }, 200, { 'set-cookie': sessionCookie(token, request, days * 86400) });
+  return json({ ok: true, isNew, user: { name: user.name, email: user.email } }, 200, { 'set-cookie': sessionCookie(token, request, days * 86400) });
 }
 
 export async function authLogout(request, env) {

@@ -23,6 +23,7 @@
     if (!res.ok) { $('loadError').hidden = false; return; }
     me = res.j;
     $('app').hidden = false;
+    if (/[?&]welcome=1/.test(location.search)) $('greet').textContent = 'Welcome,';
     $('hello').textContent = me.user.name;
     $('accEmail').textContent = me.user.email;
     updatePlan(me.active);
