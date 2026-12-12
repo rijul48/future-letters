@@ -15,7 +15,7 @@
   }
   function iso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
   function addMonths(n) { var d = new Date(); d.setHours(12, 0, 0, 0); d.setMonth(d.getMonth() + n); return d; }
-  function pretty(ms, tz) { return new Date(ms - tz * 60000).toLocaleDateString(undefined, { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' }); }
+  function pretty(ms, tz) { return new Date(ms - tz * 60000).toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' }); }
 
   /* ---------- load the account ---------- */
   api('/api/me').then(function (res) {
