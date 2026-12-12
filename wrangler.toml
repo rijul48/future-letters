@@ -21,7 +21,7 @@ database_id = "ba85faec-90c2-49ca-a168-f2ca205744a1"
 
 [vars]
 # The sender address. In Brevo it must be a verified sender or domain.
-FROM_EMAIL = "letters@example.com"
+FROM_EMAIL = "sambit48@gmail.com"
 FROM_NAME = "Letters to the Future"
 # "brevo" (default) or "resend"
 EMAIL_PROVIDER = "brevo"
