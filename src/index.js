@@ -249,6 +249,76 @@ async function servePage(request, env) {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
+
+/* ---------- Sign in with Google (optional: needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET) ---------- */
+const GSTATE = 'ltf_gstate';
+const googleRedirectUri = (request) => `${new URL(request.url).origin}/api/auth/google/callback`;
+const toSignin = (flag, extra = []) => {
+  const h = new Headers({ location: `/signin?${flag}`, 'cache-control': 'no-store' });
+  for (const c of extra) h.append('set-cookie', c);
+  return new Response(null, { status: 302, headers: h });
+};
+const gstateCookie = (value, request, maxAge) =>
+  `${GSTATE}=${value}; Path=/api/auth/google; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${new URL(request.url).protocol === 'https:' ? '; Secure' : ''}`;
+
+export async function googleStart(request, env) {
+  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return toSignin('google=off');
+  const state = newToken();
+  const q = new URLSearchParams({
+    client_id: String(env.GOOGLE_CLIENT_ID).trim(), redirect_uri: googleRedirectUri(request), response_type: 'code',
+    scope: 'openid email profile', state, prompt: 'select_account',
+  });
+  return new Response(null, { status: 302, headers: new Headers([
+    ['location', `https://accounts.google.com/o/oauth2/v2/auth?${q}`], ['cache-control', 'no-store'],
+    ['set-cookie', gstateCookie(state, request, 600)],
+  ]) });
+}
+
+export async function googleCallback(request, env, now = Date.now()) {
+  const url = new URL(request.url);
+  const clear = [gstateCookie('', request, 0)];
+  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return toSignin('google=off', clear);
+  if (url.searchParams.get('error')) return toSignin('google=cancelled', clear);
+  const state = url.searchParams.get('state');
+  const code = url.searchParams.get('code');
+  const saved = readCookie(request, GSTATE);
+  if (!state || !code || !saved || !safeEqual(state, saved)) return toSignin('google=failed', clear);
+  if (!(await hit(env, 'gip:' + (await sha256Hex(clientIp(request))), HOUR, SETTINGS.verifyPerIpPerHour, now))) return toSignin('google=failed', clear);
+
+  const clientId = String(env.GOOGLE_CLIENT_ID).trim();
+  let claims;
+  try {
+    const r = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ code, client_id: clientId, client_secret: String(env.GOOGLE_CLIENT_SECRET).trim(), redirect_uri: googleRedirectUri(request), grant_type: 'authorization_code' }),
+    });
+    if (!r.ok) { console.error(`Google token exchange failed: status ${r.status}`); return toSignin('google=failed', clear); }
+    const { id_token } = await r.json();
+    // The token comes straight from Google over TLS in exchange for our one-time code, so it is trusted; we still check who it is for.
+    claims = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(String(id_token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))));
+  } catch (e) { console.error('Google sign-in error', e.message); return toSignin('google=failed', clear); }
+  const issuerOk = claims.iss === 'https://accounts.google.com' || claims.iss === 'accounts.google.com';
+  const email = validateEmail(claims.email);
+  if (!issuerOk || claims.aud !== clientId || !claims.exp || claims.exp * 1000 < now || claims.email_verified !== true || !email) return toSignin('google=failed', clear);
+
+  let user = await env.DB.prepare('SELECT id, email, name FROM users WHERE email = ?').bind(email).first();
+  let isNew = false;
+  if (!user) {
+    isNew = true;
+    user = { id: crypto.randomUUID(), email, name: validateName(claims.name) || validateName(email.split('@')[0]) || 'Friend' };
+    await env.DB.prepare('INSERT INTO users (id, email, name, created_at, last_login_at) VALUES (?, ?, ?, ?, ?)').bind(user.id, email, user.name, now, now).run();
+  } else {
+    await env.DB.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').bind(now, user.id).run();
+  }
+  const token = newToken();
+  const days = SETTINGS.sessionDays;
+  await env.DB.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)').bind(await sha256Hex(token), user.id, now, now + days * DAY).run();
+  const h = new Headers({ location: isNew ? '/app?welcome=1' : '/app', 'cache-control': 'no-store' });
+  h.append('set-cookie', sessionCookie(token, request, days * 86400));
+  h.append('set-cookie', clear[0]);
+  return new Response(null, { status: 302, headers: h });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -257,6 +327,8 @@ export default {
     try {
       if (path.startsWith('/api/')) {
         if (method !== 'GET' && method !== 'HEAD' && !sameOrigin(request, env)) return fail('Request blocked.', 403);
+        if (path === '/api/auth/google/start' && method === 'GET') return await googleStart(request, env);
+        if (path === '/api/auth/google/callback' && method === 'GET') return await googleCallback(request, env);
         if (path === '/api/me' && method === 'GET') return await me(request, env);
         if (path === '/api/auth/start' && method === 'POST') return await authStart(request, env);
         if (path === '/api/auth/verify' && method === 'POST') return await authVerify(request, env);

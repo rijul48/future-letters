@@ -21,7 +21,7 @@ test('every link and asset on every page exists', () => {
     const html = readFileSync(new URL(page, DIR), 'utf8');
     for (const m of html.matchAll(/(?:href|src)="([^"]*)"/g)) {
       const ref = m[1];
-      if (!ref || /^(https?:|mailto:|tel:|data:)/.test(ref)) continue;
+      if (!ref || /^(https?:|mailto:|tel:|data:)/.test(ref) || ref.startsWith('/api/')) continue; // /api/ routes live in the Worker, not in files
       const [pathPart, hash] = ref.split('#');
       const path = (pathPart.split('?')[0]) || '/' + page.replace('index.html', '');
       const file = pathPart ? fileFor(path) : page;

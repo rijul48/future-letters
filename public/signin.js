@@ -26,6 +26,9 @@
   $('tabRegister').addEventListener('click', function () { setMode('register'); });
   setMode(mode);
 
+  var g = (location.search.match(/[?&]google=(\w+)/) || [])[1];
+  if (g) show('error1', g === 'off' ? 'Google sign-in is not switched on yet. Please use your email.' : g === 'cancelled' ? 'Google sign-in was cancelled.' : 'We could not sign you in with Google. Please try again or use your email.');
+
   fetch('/api/me', { credentials: 'same-origin' }).then(function (r) { if (r.ok) location.replace('/app'); }).catch(function () {});
 
   function startCooldown() {
