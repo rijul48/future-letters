@@ -1,7 +1,7 @@
 import { PLANS, SETTINGS, planFor } from './config.js';
 import {
   validateLetter, validateEmail, validateName, encryptText, decryptText, newToken, sha256Hex,
-  randomCode, safeEqual, codeEmail, deliveryEmail, sendEmail, recipientHash, stopToken, thirdPartyEmail,
+  randomCode, safeEqual, codeEmail, deliveryEmail, sendEmail, recipientHash, stopToken, thirdPartyEmail, nextYearDeliverAt,
 } from './lib.js';
 
 const MIN = 60 * 1000;
@@ -154,13 +154,13 @@ export async function listLetters(request, env, now) {
   const user = await currentUser(request, env, now);
   if (!user) return fail('Please sign in.', 401);
   const rows = await env.DB.prepare(
-    `SELECT id, subject_enc, deliver_at, tz_offset, created_at, status, sent_at FROM letters WHERE user_id = ? AND status != 'deleted' ORDER BY deliver_at`,
+    `SELECT id, subject_enc, deliver_at, tz_offset, created_at, status, sent_at, repeats_left FROM letters WHERE user_id = ? AND status != 'deleted' ORDER BY deliver_at`,
   ).bind(user.id).all();
   const letters = [];
   for (const r of rows.results) {
     let subject = null;
     if (r.subject_enc) { try { subject = await decryptText(r.subject_enc, env.ENCRYPTION_KEY); } catch { subject = null; } }
-    letters.push({ id: r.id, subject, deliverAt: r.deliver_at, tzOffset: r.tz_offset, createdAt: r.created_at, status: r.status, sentAt: r.sent_at });
+    letters.push({ id: r.id, subject, deliverAt: r.deliver_at, tzOffset: r.tz_offset, createdAt: r.created_at, status: r.status, sentAt: r.sent_at, repeats: r.repeats_left > 0 });
   }
   return json({ ok: true, letters });
 }
@@ -188,9 +188,10 @@ export async function createLetter(request, env, now = Date.now()) {
     if (await env.DB.prepare('SELECT 1 AS x FROM stops WHERE h = ?').bind(h).first()) return fail('This person has asked not to receive letters here. Please choose another address.');
     dest = L.to;
   }
+  if (L.repeat && dest !== user.email) return fail('Yearly letters can only be sent to yourself.');
   const id = crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO letters (id, user_id, email, subject_enc, body_enc, deliver_at, tz_offset, created_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'scheduled')`)
-    .bind(id, user.id, dest, await encryptText(L.subject, env.ENCRYPTION_KEY), await encryptText(L.message, env.ENCRYPTION_KEY), L.deliverAt, L.tzOffset, now).run();
+  await env.DB.prepare(`INSERT INTO letters (id, user_id, email, subject_enc, body_enc, deliver_at, tz_offset, created_at, status, repeats_left) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?)`)
+    .bind(id, user.id, dest, await encryptText(L.subject, env.ENCRYPTION_KEY), await encryptText(L.message, env.ENCRYPTION_KEY), L.deliverAt, L.tzOffset, now, L.repeat ? SETTINGS.maxYearlyRepeats : 0).run();
   return json({ ok: true, letter: { id, deliverAt: L.deliverAt, tzOffset: L.tzOffset } }, 201);
 }
 
@@ -212,7 +213,7 @@ export async function deliverDue(env, now = Date.now()) {
   await env.DB.prepare('DELETE FROM rate_limits WHERE w < ?').bind(Math.floor((now - 2 * DAY) / HOUR)).run();
 
   const due = await env.DB.prepare(
-    `SELECT l.id, l.email, l.subject_enc, l.body_enc, l.tz_offset, l.created_at, l.attempts, u.name AS from_name, u.email AS from_email FROM letters l LEFT JOIN users u ON u.id = l.user_id
+    `SELECT l.id, l.email, l.subject_enc, l.body_enc, l.tz_offset, l.created_at, l.attempts, l.repeats_left, l.deliver_at, u.name AS from_name, u.email AS from_email FROM letters l LEFT JOIN users u ON u.id = l.user_id
      WHERE (l.status = 'scheduled' OR (l.status = 'sending' AND l.claimed_at < ?)) AND l.deliver_at <= ?
      ORDER BY l.deliver_at LIMIT ?`,
   ).bind(now - SETTINGS.claimTimeoutMs, now, SETTINGS.batchSize).all();
@@ -229,6 +230,7 @@ export async function deliverDue(env, now = Date.now()) {
         message: await decryptText(row.body_enc, env.ENCRYPTION_KEY),
         writtenAt: row.created_at,
         tzOffset: row.tz_offset,
+        repeatsLeft: row.repeats_left,
       };
       const toOther = row.from_email && row.email && row.email.toLowerCase() !== row.from_email.toLowerCase();
       if (toOther) {
@@ -245,7 +247,12 @@ export async function deliverDue(env, now = Date.now()) {
     } catch (e) {
       console.error('delivery error', e.message);
     }
-    if (ok) {
+    if (ok && row.repeats_left > 0) {
+      // keep the sealed letter and bring it back next year
+      await env.DB.prepare(`UPDATE letters SET status = 'scheduled', deliver_at = ?, repeats_left = repeats_left - 1, attempts = 0, claimed_at = NULL, sent_at = ? WHERE id = ?`)
+        .bind(nextYearDeliverAt(row.deliver_at, row.tz_offset), now, row.id).run();
+      sent++;
+    } else if (ok) {
       await env.DB.prepare(`UPDATE letters SET ${ERASE}, sent_at = ? WHERE id = ?`).bind('sent', now, row.id).run();
       sent++;
     } else {

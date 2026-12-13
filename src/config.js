@@ -25,6 +25,7 @@ export const SETTINGS = {
   authPerEmailPerHour: 5,
   authPerIpPerHour: 20,
   verifyPerIpPerHour: 30,
+  maxYearlyRepeats: 10, // a repeating letter comes back this many more times
   lettersPerUserPerDay: 20,
   otherRecipientLettersPerUserPerDay: 3, // letters to other people, per writer per day
   maxAttempts: 5, // delivery retries before a letter is marked failed

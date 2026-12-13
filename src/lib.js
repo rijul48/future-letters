@@ -21,6 +21,12 @@ function isRealDate(dateStr) {
 export function localDateString(ms, tzOffset) {
   return new Date(ms - tzOffset * 60000).toISOString().slice(0, 10);
 }
+// Same day next year in the writer's own time zone (29 Feb falls back to 28 Feb).
+export function nextYearDeliverAt(deliverAt, tzOffset) {
+  const [y, m, d] = localDateString(deliverAt, tzOffset).split('-').map(Number);
+  const last = new Date(Date.UTC(y + 1, m, 0)).getUTCDate();
+  return computeDeliverAt(`${y + 1}-${String(m).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`, tzOffset);
+}
 export function prettyDate(ms, tzOffset) {
   return new Date(ms - tzOffset * 60000).toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' });
 }
@@ -60,7 +66,7 @@ export function validateLetter(input, plan, now = Date.now()) {
   const rawTo = String(input.to || '').trim();
   if (rawTo) { to = validateEmail(rawTo); if (!to) return { ok: false, error: 'Please check the recipient email address.' }; }
 
-  return { ok: true, value: { subject, message, deliverAt, tzOffset, to, consent: input.consent === true } };
+  return { ok: true, value: { subject, message, deliverAt, tzOffset, to, consent: input.consent === true, repeat: input.repeat === 'yearly' } };
 }
 
 /* ---------- crypto ---------- */
@@ -138,14 +144,17 @@ export function codeEmail({ code, name }) {
   };
 }
 
-export function deliveryEmail({ subject, message, writtenAt, tzOffset }) {
+export function deliveryEmail({ subject, message, writtenAt, tzOffset, repeatsLeft = 0 }) {
   const written = prettyDate(writtenAt, tzOffset);
+  const tail = repeatsLeft > 0
+    ? `This letter comes back every year on this date, ${repeatsLeft} more time${repeatsLeft === 1 ? '' : 's'}. You can stop it any time from your account.`
+    : 'This letter has now been erased from our system, so keep this email if you want to read it again.';
   return {
     subject,
     html: shell(`<p style="margin:0 0 18px;font-size:14px;color:#4B5B73">You wrote this on ${escapeHtml(written)}.</p>
 <div style="white-space:pre-wrap;word-wrap:break-word">${escapeHtml(message)}</div>
-<p style="margin:28px 0 0;font-size:14px;color:#4B5B73">This letter has now been erased from our system, so keep this email if you want to read it again.</p>`),
-    text: `You wrote this on ${written}.\n\n${message}\n\nThis letter has now been erased from our system, so keep this email if you want to read it again.`,
+<p style="margin:28px 0 0;font-size:14px;color:#4B5B73">${escapeHtml(tail)}</p>`),
+    text: `You wrote this on ${written}.\n\n${message}\n\n${tail}`,
   };
 }
 

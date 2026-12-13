@@ -62,7 +62,7 @@
     var chipText = l.status === 'sent' ? 'Delivered' : l.status === 'failed' ? 'Could not deliver' : 'Sealed';
     var chipCls = 'chip-status' + (l.status === 'sent' ? ' ok' : l.status === 'failed' ? ' bad' : '');
     var title = l.subject || (l.status === 'sent' ? 'Your letter was delivered' : 'Letter');
-    var when = l.status === 'sent' ? 'Delivered ' + pretty(l.sentAt || l.deliverAt, l.tzOffset) : 'Arrives ' + pretty(l.deliverAt, l.tzOffset) + ' around 9:00 am';
+    var when = l.status === 'sent' ? 'Delivered ' + pretty(l.sentAt || l.deliverAt, l.tzOffset) : 'Arrives ' + pretty(l.deliverAt, l.tzOffset) + ' around 9:00 am' + (l.repeats ? ', then every year' : '');
     var info = h('div', {}, [h('div', { class: 'subj', text: title }), h('div', { class: 'when' }, [h('span', { class: chipCls, text: chipText }), document.createTextNode(when)])]);
     var actions = h('div', { class: 'lactions' });
     if (waiting || l.status === 'failed') {
@@ -140,7 +140,7 @@
     if ($('toEmail').value.trim() && !$('consent').checked) return fail('Please tick the box to confirm this person would welcome your letter.');
     if ($('message').value.trim().length < 20) return fail('Your letter needs at least 20 characters.');
     var btn = $('send'); btn.disabled = true; btn.textContent = 'Sealing...';
-    api('/api/letters', 'POST', { subject: $('subject').value, message: $('message').value, date: $('date').value, to: $('toEmail').value.trim(), consent: $('consent').checked, tzOffset: new Date().getTimezoneOffset() })
+    api('/api/letters', 'POST', { subject: $('subject').value, message: $('message').value, date: $('date').value, to: $('toEmail').value.trim(), consent: $('consent').checked, repeat: $('repeat').checked && !$('toEmail').value.trim() ? 'yearly' : '', tzOffset: new Date().getTimezoneOffset() })
       .then(function (res) {
         if (res.status === 401) return location.replace('/signin');
         if (!res.ok) return fail(res.j.error || 'We could not save your letter. Please try again.');
@@ -153,7 +153,7 @@
       .then(function () { btn.disabled = false; btn.textContent = 'Seal and send to the future'; });
   });
   $('writeAnother').addEventListener('click', function () {
-    $('subject').value = ''; $('toEmail').value = ''; $('consent').checked = false; $('consentRow').style.display = 'none'; $('message').value = ''; setDate(''); count();
+    $('subject').value = ''; $('toEmail').value = ''; $('repeat').checked = false; $('consent').checked = false; $('consentRow').style.display = 'none'; $('message').value = ''; setDate(''); count();
     $('sealed').hidden = true; $('form').hidden = false; $('message').focus();
   });
 

@@ -63,3 +63,18 @@ test('a letter waiting when the person opts out is erased unsent', async () => {
   await deliverDue(e, Date.UTC(2027, 2, 2));
   assert.equal(sent.length, m);
 });
+
+test('a yearly letter comes back next year, keeps its text, and stops after its repeats', async () => {
+  const e = env(); const c = await signup(e);
+  assert.equal((await post(e, c, body({ repeat: 'yearly', to: 'pal@example.com', consent: true }))).status, 400);
+  assert.equal((await post(e, c, body({ repeat: 'yearly' }))).status, 201);
+  e.DB.raw.prepare('UPDATE sessions SET expires_at = 9e15').run();
+  const n = sent.length;
+  await deliverDue(e, Date.UTC(2027, 0, 16));
+  assert.match(sent[n].text, /comes back every year/);
+  const row = e.DB.raw.prepare('SELECT status, deliver_at, repeats_left, subject_enc FROM letters').get();
+  assert.equal(row.status, 'scheduled'); assert.equal(row.repeats_left, 9); assert.ok(row.subject_enc);
+  assert.equal(new Date(row.deliver_at).getUTCFullYear(), 2028);
+  const list = await (await worker.fetch(r('/api/letters', { cookie: c }), e)).json();
+  assert.equal(list.letters[0].repeats, true);
+});

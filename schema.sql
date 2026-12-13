@@ -48,7 +48,8 @@ CREATE TABLE IF NOT EXISTS letters (
   status      TEXT NOT NULL CHECK (status IN ('scheduled','sending','sent','failed','deleted')),
   attempts    INTEGER NOT NULL DEFAULT 0,
   claimed_at  INTEGER,
-  sent_at     INTEGER
+  sent_at     INTEGER,
+  repeats_left INTEGER NOT NULL DEFAULT 0 -- extra yearly repeats still to come (0 = a one-time letter)
 );
 CREATE INDEX IF NOT EXISTS idx_due  ON letters (status, deliver_at);
 CREATE INDEX IF NOT EXISTS idx_user ON letters (user_id, status);
