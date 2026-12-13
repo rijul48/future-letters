@@ -7,7 +7,10 @@ CREATE TABLE IF NOT EXISTS users (
   email         TEXT NOT NULL UNIQUE,
   name          TEXT NOT NULL,
   created_at    INTEGER NOT NULL,
-  last_login_at INTEGER
+  last_login_at INTEGER,
+  checkin_months INTEGER NOT NULL DEFAULT 0, -- 0 = off; 6 or 12 = how often we ask "are you still there?"
+  checkin_due    INTEGER,
+  checkin_sent   INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS login_codes (
@@ -49,6 +52,7 @@ CREATE TABLE IF NOT EXISTS letters (
   attempts    INTEGER NOT NULL DEFAULT 0,
   claimed_at  INTEGER,
   sent_at     INTEGER,
+  trigger_type TEXT NOT NULL DEFAULT 'date', -- 'date' or 'checkin' (legacy letter: sent only if the writer stops checking in)
   repeats_left INTEGER NOT NULL DEFAULT 0 -- extra yearly repeats still to come (0 = a one-time letter)
 );
 CREATE INDEX IF NOT EXISTS idx_due  ON letters (status, deliver_at);

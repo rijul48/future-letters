@@ -57,12 +57,13 @@
   function card(l) {
     var waiting = l.status === 'scheduled' || l.status === 'sending';
     var stamp;
-    if (waiting) { var d = daysText(l.deliverAt); stamp = h('div', { class: 'days', 'aria-hidden': 'true' }, [h('div', {}, [h('b', { text: d.n }), h('span', { text: d.u })])]); }
+    if (waiting && l.legacy) stamp = h('div', { class: 'days', 'aria-hidden': 'true' }, [h('div', {}, [h('b', { text: 'Legacy' }), h('span', { text: 'if needed' })])]);
+    else if (waiting) { var d = daysText(l.deliverAt); stamp = h('div', { class: 'days', 'aria-hidden': 'true' }, [h('div', {}, [h('b', { text: d.n }), h('span', { text: d.u })])]); }
     else stamp = h('div', { class: 'days', 'aria-hidden': 'true' }, [h('div', {}, [h('b', { text: l.status === 'sent' ? 'Sent' : '!' }), h('span', { text: l.status === 'sent' ? 'delivered' : 'problem' })])]);
     var chipText = l.status === 'sent' ? 'Delivered' : l.status === 'failed' ? 'Could not deliver' : 'Sealed';
     var chipCls = 'chip-status' + (l.status === 'sent' ? ' ok' : l.status === 'failed' ? ' bad' : '');
     var title = l.subject || (l.status === 'sent' ? 'Your letter was delivered' : 'Letter');
-    var when = l.status === 'sent' ? 'Delivered ' + pretty(l.sentAt || l.deliverAt, l.tzOffset) : 'Arrives ' + pretty(l.deliverAt, l.tzOffset) + ' around 9:00 am' + (l.repeats ? ', then every year' : '');
+    var when = l.status === 'sent' ? 'Delivered ' + pretty(l.sentAt || l.deliverAt, l.tzOffset) : (l.legacy ? 'Legacy letter: delivered only if you stop checking in' : 'Arrives ' + pretty(l.deliverAt, l.tzOffset) + ' around 9:00 am' + (l.repeats ? ', then every year' : ''));
     var info = h('div', {}, [h('div', { class: 'subj', text: title }), h('div', { class: 'when' }, [h('span', { class: chipCls, text: chipText }), document.createTextNode(when)])]);
     var actions = h('div', { class: 'lactions' });
     if (waiting || l.status === 'failed') {
@@ -121,6 +122,20 @@
   function count() { $('count').textContent = $('message').value.length + ' / 8000'; }
   $('message').addEventListener('input', function () { count(); save(); });
   $('subject').addEventListener('input', save);
+  function isLegacy() { return $('release').value === 'checkin'; }
+  $('release').addEventListener('change', function () {
+    var l = isLegacy(); $('dateField').hidden = l; $('releaseHelp').hidden = !l;
+    if (l) $('repeat').checked = false;
+    $('repeat').disabled = l;
+  });
+  (function () { var s = $('checkinMonths'); if (me && me.checkin) s.value = String(me.checkin.months || 0); })();
+  $('checkinMonths').addEventListener('change', function () {
+    var m = +this.value, msg = $('checkinMsg'); msg.textContent = 'Saving...';
+    api('/api/checkin/settings', 'POST', { months: m }).then(function (res) {
+      if (res.ok) { me.checkin = { months: m }; msg.textContent = m ? 'Saved. We will ask you every ' + m + ' months.' : 'Check-ins are off.'; }
+      else { msg.textContent = res.j.error || 'Could not save.'; $('checkinMonths').value = String((me.checkin && me.checkin.months) || 0); }
+    });
+  });
   $('toEmail').addEventListener('input', function () { var other = this.value.trim() !== ''; $('consentRow').hidden = !other; $('consentRow').style.display = other ? 'flex' : 'none'; });
 
   var KEY = 'ltf-draft'; // kept on this device only, so a refresh does not lose the letter
@@ -136,16 +151,17 @@
   function fail(msg) { var e = $('error'); e.textContent = msg; e.hidden = false; }
   $('form').addEventListener('submit', function (ev) {
     ev.preventDefault(); $('error').hidden = true;
-    if (!$('date').value) return fail('Please enter the delivery date as dd/mm/yyyy, for example 15/01/2027.');
+    if (!isLegacy() && !$('date').value) return fail('Please enter the delivery date as dd/mm/yyyy, for example 15/01/2027.');
+    if (isLegacy() && !$('toEmail').value.trim()) return fail('A legacy letter needs the email address of the person who should receive it.');
     if ($('toEmail').value.trim() && !$('consent').checked) return fail('Please tick the box to confirm this person would welcome your letter.');
     if ($('message').value.trim().length < 20) return fail('Your letter needs at least 20 characters.');
     var btn = $('send'); btn.disabled = true; btn.textContent = 'Sealing...';
-    api('/api/letters', 'POST', { subject: $('subject').value, message: $('message').value, date: $('date').value, to: $('toEmail').value.trim(), consent: $('consent').checked, repeat: $('repeat').checked && !$('toEmail').value.trim() ? 'yearly' : '', tzOffset: new Date().getTimezoneOffset() })
+    api('/api/letters', 'POST', { subject: $('subject').value, message: $('message').value, date: $('date').value, to: $('toEmail').value.trim(), consent: $('consent').checked, repeat: $('repeat').checked && !$('toEmail').value.trim() ? 'yearly' : '', release: $('release').value, tzOffset: new Date().getTimezoneOffset() })
       .then(function (res) {
         if (res.status === 401) return location.replace('/signin');
         if (!res.ok) return fail(res.j.error || 'We could not save your letter. Please try again.');
         try { localStorage.removeItem(KEY); } catch (e) {}
-        $('sealedDate').textContent = 'It will arrive on ' + pretty(res.j.letter.deliverAt, res.j.letter.tzOffset) + ', around 9:00 am.';
+        $('sealedDate').textContent = isLegacy() ? 'It will be delivered only if you stop checking in.' : 'It will arrive on ' + pretty(res.j.letter.deliverAt, res.j.letter.tzOffset) + ', around 9:00 am.';
         $('form').hidden = true; $('sealed').hidden = false;
         updatePlan(me.active + 1); loadLetters();
       })

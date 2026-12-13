@@ -26,6 +26,8 @@ export const SETTINGS = {
   authPerIpPerHour: 20,
   verifyPerIpPerHour: 30,
   maxYearlyRepeats: 10, // a repeating letter comes back this many more times
+  checkinReminderDays: [0, 7, 14, 21], // reminders after a check-in comes due
+  checkinReleaseDays: 30, // legacy letters are released this long after the check-in was due
   lettersPerUserPerDay: 20,
   otherRecipientLettersPerUserPerDay: 3, // letters to other people, per writer per day
   maxAttempts: 5, // delivery retries before a letter is marked failed

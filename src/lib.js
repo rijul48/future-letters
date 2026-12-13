@@ -7,6 +7,8 @@ export function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+export const CHECKIN_FAR = 253402300799000; // sentinel: a legacy letter has no date until it is released
+
 /* ---------- dates ---------- */
 // tzOffset is what the browser reports: minutes UTC is ahead of local time (India: -330).
 export function computeDeliverAt(dateStr, tzOffset) {
@@ -53,10 +55,18 @@ export function validateLetter(input, plan, now = Date.now()) {
   if (!subject) subject = 'A letter from your past self';
 
   const date = String(input.date || '');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !isRealDate(date)) return { ok: false, error: 'Please choose a delivery date.' };
+  if (input.release !== 'checkin' && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !isRealDate(date))) return { ok: false, error: 'Please choose a delivery date.' };
 
   const tzOffset = Number(input.tzOffset);
   if (!Number.isInteger(tzOffset) || Math.abs(tzOffset) > 840) return { ok: false, error: 'We could not read your time zone. Please reload the page.' };
+
+  if (input.release === 'checkin') {
+    let to2 = null;
+    const rawTo2 = String(input.to || '').trim();
+    if (rawTo2) to2 = validateEmail(rawTo2);
+    if (!to2) return { ok: false, error: 'A legacy letter needs the email address of the person who should receive it.' };
+    return { ok: true, value: { subject, message, deliverAt: CHECKIN_FAR, tzOffset, to: to2, consent: input.consent === true, repeat: false, checkin: true } };
+  }
 
   if (date <= localDateString(now, tzOffset)) return { ok: false, error: 'Please choose a date from tomorrow onwards.' };
   const deliverAt = computeDeliverAt(date, tzOffset);
@@ -196,14 +206,30 @@ export async function recipientHash(env, email) {
 export async function stopToken(env, h) {
   return (await sha256Hex(`stop:${String(env.ENCRYPTION_KEY || '').trim()}:${h}`)).slice(0, 32);
 }
-export function thirdPartyEmail({ subject, message, writtenAt, tzOffset, fromName, fromEmail, stopUrl }) {
+export function thirdPartyEmail({ subject, message, writtenAt, tzOffset, fromName, fromEmail, stopUrl, legacy = false }) {
   const written = prettyDate(writtenAt, tzOffset);
   const who = `${fromName || 'Someone'} (${fromEmail})`;
   return {
     subject,
-    html: shell(`<p style="margin:0 0 6px;font-size:14px;color:#4B5B73">${escapeHtml(who)} wrote this letter to you on ${escapeHtml(written)} and asked us to deliver it today.</p>
+    html: shell(`<p style="margin:0 0 6px;font-size:14px;color:#4B5B73">${escapeHtml(who)} wrote this letter to you on ${escapeHtml(written)}${legacy ? ' and asked us to deliver it only if they stopped checking in with us, and they did not respond to our reminders. If you know them, please reach out to them gently.' : ' and asked us to deliver it today.'}</p>
 <div style="white-space:pre-wrap;word-wrap:break-word;margin-top:16px">${escapeHtml(message)}</div>
 <p style="margin:28px 0 0;font-size:13px;color:#4B5B73">This letter has been erased from our system. Do not want letters like this? <a href="${escapeHtml(stopUrl)}">Stop all letters to this address</a> (one click, no account needed).</p>`),
-    text: `${who} wrote this letter to you on ${written} and asked us to deliver it today.\n\n${message}\n\nThis letter has been erased from our system. To stop all letters to this address, open: ${stopUrl}`,
+    text: `${who} wrote this letter to you on ${written}${legacy ? ' and asked us to deliver it only if they stopped checking in with us, and they did not respond to our reminders. If you know them, please reach out to them gently.' : ' and asked us to deliver it today.'}\n\n${message}\n\nThis letter has been erased from our system. To stop all letters to this address, open: ${stopUrl}`,
+  };
+}
+
+/* ---------- check-in (legacy letters) ---------- */
+export async function checkinToken(env, userId) {
+  return (await sha256Hex(`checkin:${String(env.ENCRYPTION_KEY || '').trim()}:${userId}`)).slice(0, 32);
+}
+export function checkinEmail({ name, daysLeft, url, waiting }) {
+  const hi = name ? `Hello ${escapeHtml(name)},` : 'Hello,';
+  return {
+    subject: 'Are you still there? A quick check-in from Letters to the Future',
+    html: shell(`<p style="margin:0 0 10px">${hi}</p>
+<p style="margin:0 0 14px">You asked us to check in with you. Please confirm you are well with one click.</p>
+<p style="margin:0 0 18px"><a href="${escapeHtml(url)}" style="display:inline-block;background:#14213D;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none">I am here</a></p>
+<p style="font-size:14px;color:#4B5B73;margin:0">You have ${waiting} legacy letter${waiting === 1 ? '' : 's'} waiting. If we do not hear from you in ${daysLeft} day${daysLeft === 1 ? '' : 's'}, they will be delivered to the people you chose. Signing in also counts as checking in. You can turn check-ins off from your account.</p>`),
+    text: `Hello${name ? ' ' + name : ''},\n\nYou asked us to check in with you. Please confirm you are well: ${url}\n\nYou have ${waiting} legacy letter${waiting === 1 ? '' : 's'} waiting. If we do not hear from you in ${daysLeft} day${daysLeft === 1 ? '' : 's'}, they will be delivered to the people you chose. Signing in also counts as checking in. You can turn check-ins off from your account.`,
   };
 }

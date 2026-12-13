@@ -1,7 +1,7 @@
 import { PLANS, SETTINGS, planFor } from './config.js';
 import {
   validateLetter, validateEmail, validateName, encryptText, decryptText, newToken, sha256Hex,
-  randomCode, safeEqual, codeEmail, deliveryEmail, sendEmail, recipientHash, stopToken, thirdPartyEmail, nextYearDeliverAt,
+  randomCode, safeEqual, codeEmail, deliveryEmail, sendEmail, recipientHash, stopToken, thirdPartyEmail, nextYearDeliverAt, checkinToken, checkinEmail, CHECKIN_FAR,
 } from './lib.js';
 
 const MIN = 60 * 1000;
@@ -50,7 +50,7 @@ async function currentUser(request, env, now = Date.now()) {
   const token = readCookie(request, COOKIE);
   if (!token || token.length > 100) return null;
   return env.DB.prepare(
-    `SELECT u.id, u.email, u.name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?`,
+    `SELECT u.id, u.email, u.name, u.checkin_months FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?`,
   ).bind(await sha256Hex(token), now).first();
 }
 
@@ -127,16 +127,22 @@ export async function authLogout(request, env) {
   return json({ ok: true }, 200, { 'set-cookie': sessionCookie('', request, 0) });
 }
 
+async function markAlive(env, userId, months, now) {
+  await env.DB.prepare('UPDATE users SET checkin_due = ?, checkin_sent = 0 WHERE id = ?').bind(addMonthsMs(now, months), userId).run();
+}
+const addMonthsMs = (ms, months) => { const d = new Date(ms); d.setUTCMonth(d.getUTCMonth() + months); return d.getTime(); };
+
 async function activeCount(env, userId) {
   const r = await env.DB.prepare(`SELECT COUNT(*) AS c FROM letters WHERE user_id = ? AND status IN ('scheduled','sending')`).bind(userId).first();
   return r.c;
 }
 
-export async function me(request, env, now) {
+export async function me(request, env, now = Date.now()) {
   const user = await currentUser(request, env, now);
   if (!user) return fail('Please sign in.', 401);
+  if (user.checkin_months > 0) await markAlive(env, user.id, user.checkin_months, now); // opening the app counts as checking in
   const plan = PLANS[planFor(env, user)];
-  return json({ ok: true, user: { name: user.name, email: user.email }, plan: { name: planFor(env, user), maxActiveLetters: plan.maxActiveLetters, maxYearsAhead: plan.maxYearsAhead, maxMessageChars: plan.maxMessageChars, minMessageChars: plan.minMessageChars }, active: await activeCount(env, user.id) });
+  return json({ ok: true, user: { name: user.name, email: user.email }, plan: { name: planFor(env, user), maxActiveLetters: plan.maxActiveLetters, maxYearsAhead: plan.maxYearsAhead, maxMessageChars: plan.maxMessageChars, minMessageChars: plan.minMessageChars }, active: await activeCount(env, user.id), checkin: { months: user.checkin_months } });
 }
 
 export async function deleteAccount(request, env, now = Date.now()) {
@@ -149,18 +155,35 @@ export async function deleteAccount(request, env, now = Date.now()) {
   return json({ ok: true }, 200, { 'set-cookie': sessionCookie('', request, 0) });
 }
 
+export async function checkinSettings(request, env, now = Date.now()) {
+  const user = await currentUser(request, env, now);
+  if (!user) return fail('Please sign in.', 401);
+  const { data, err } = await readJson(request);
+  if (err) return err;
+  const months = Number(data.months);
+  if (![0, 6, 12].includes(months)) return fail('Please choose off, 6 months or 12 months.');
+  if (months === 0) {
+    const w = await env.DB.prepare(`SELECT COUNT(*) AS c FROM letters WHERE user_id = ? AND trigger_type = 'checkin' AND status = 'scheduled'`).bind(user.id).first();
+    if (w.c > 0) return fail('You have legacy letters waiting. Delete them first, or keep check-ins on.');
+    await env.DB.prepare('UPDATE users SET checkin_months = 0, checkin_due = NULL, checkin_sent = 0 WHERE id = ?').bind(user.id).run();
+  } else {
+    await env.DB.prepare('UPDATE users SET checkin_months = ?, checkin_due = ?, checkin_sent = 0 WHERE id = ?').bind(months, addMonthsMs(now, months), user.id).run();
+  }
+  return json({ ok: true, months });
+}
+
 /* ---------- letters ---------- */
 export async function listLetters(request, env, now) {
   const user = await currentUser(request, env, now);
   if (!user) return fail('Please sign in.', 401);
   const rows = await env.DB.prepare(
-    `SELECT id, subject_enc, deliver_at, tz_offset, created_at, status, sent_at, repeats_left FROM letters WHERE user_id = ? AND status != 'deleted' ORDER BY deliver_at`,
+    `SELECT id, subject_enc, deliver_at, tz_offset, created_at, status, sent_at, repeats_left, trigger_type FROM letters WHERE user_id = ? AND status != 'deleted' ORDER BY deliver_at`,
   ).bind(user.id).all();
   const letters = [];
   for (const r of rows.results) {
     let subject = null;
     if (r.subject_enc) { try { subject = await decryptText(r.subject_enc, env.ENCRYPTION_KEY); } catch { subject = null; } }
-    letters.push({ id: r.id, subject, deliverAt: r.deliver_at, tzOffset: r.tz_offset, createdAt: r.created_at, status: r.status, sentAt: r.sent_at, repeats: r.repeats_left > 0 });
+    letters.push({ id: r.id, subject, deliverAt: r.deliver_at, tzOffset: r.tz_offset, createdAt: r.created_at, status: r.status, sentAt: r.sent_at, repeats: r.repeats_left > 0, legacy: r.trigger_type === 'checkin' });
   }
   return json({ ok: true, letters });
 }
@@ -178,8 +201,10 @@ export async function createLetter(request, env, now = Date.now()) {
   if (!(await hit(env, 'let:' + user.id, DAY, SETTINGS.lettersPerUserPerDay, now))) return fail('You have written a lot of letters today. Please come back tomorrow.', 429);
   if ((await activeCount(env, user.id)) >= plan.maxActiveLetters) return fail(`You already have ${plan.maxActiveLetters} letters waiting. You can write more after one is delivered or deleted.`, 429);
 
+  if (L.checkin && !(user.checkin_months > 0)) return fail('Turn on check-ins in your account first (every 6 or 12 months), then write a legacy letter.');
+  if (L.checkin && !L.consent) return fail('Please confirm that this person knows you and would welcome your letter.');
   let dest = user.email;
-  if (L.to && L.to !== user.email.toLowerCase()) {
+  if (L.to && (L.checkin || L.to !== user.email.toLowerCase())) {
     if (!L.consent) return fail('Please confirm that this person knows you and would welcome your letter.');
     if (!(await hit(env, 'rcpt:' + user.id, DAY, SETTINGS.otherRecipientLettersPerUserPerDay, now))) return fail('You can write to other people up to ' + SETTINGS.otherRecipientLettersPerUserPerDay + ' times a day. Please try again tomorrow.', 429);
     const others = await env.DB.prepare(`SELECT COUNT(*) AS c FROM letters WHERE user_id = ? AND status IN ('scheduled','sending') AND email != ?`).bind(user.id, user.email).first();
@@ -190,8 +215,8 @@ export async function createLetter(request, env, now = Date.now()) {
   }
   if (L.repeat && dest !== user.email) return fail('Yearly letters can only be sent to yourself.');
   const id = crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO letters (id, user_id, email, subject_enc, body_enc, deliver_at, tz_offset, created_at, status, repeats_left) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?)`)
-    .bind(id, user.id, dest, await encryptText(L.subject, env.ENCRYPTION_KEY), await encryptText(L.message, env.ENCRYPTION_KEY), L.deliverAt, L.tzOffset, now, L.repeat ? SETTINGS.maxYearlyRepeats : 0).run();
+  await env.DB.prepare(`INSERT INTO letters (id, user_id, email, subject_enc, body_enc, deliver_at, tz_offset, created_at, status, repeats_left, trigger_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?)`)
+    .bind(id, user.id, dest, await encryptText(L.subject, env.ENCRYPTION_KEY), await encryptText(L.message, env.ENCRYPTION_KEY), L.deliverAt, L.tzOffset, now, L.repeat ? SETTINGS.maxYearlyRepeats : 0, L.checkin ? 'checkin' : 'date').run();
   return json({ ok: true, letter: { id, deliverAt: L.deliverAt, tzOffset: L.tzOffset } }, 201);
 }
 
@@ -205,6 +230,31 @@ export async function deleteLetter(request, env, id, now) {
   return fail('That letter was not found.', 404);
 }
 
+/* ---------- check-in: reminders, then release of legacy letters ---------- */
+export async function checkinSweep(env, now = Date.now()) {
+  const users = await env.DB.prepare(
+    `SELECT id, email, name, checkin_months, checkin_due, checkin_sent FROM users WHERE checkin_months > 0 AND checkin_due IS NOT NULL AND checkin_due <= ? LIMIT 25`,
+  ).bind(now).all();
+  for (const u of users.results) {
+    const elapsed = now - u.checkin_due;
+    if (elapsed >= SETTINGS.checkinReleaseDays * DAY) {
+      // Release only after every reminder went out, so a failed email never causes a release.
+      if (u.checkin_sent < SETTINGS.checkinReminderDays.length) continue;
+      await env.DB.prepare(`UPDATE letters SET deliver_at = ? WHERE user_id = ? AND trigger_type = 'checkin' AND status = 'scheduled'`).bind(now, u.id).run();
+      await env.DB.prepare('UPDATE users SET checkin_months = 0, checkin_due = NULL, checkin_sent = 0 WHERE id = ?').bind(u.id).run();
+      continue;
+    }
+    const step = u.checkin_sent;
+    if (step >= SETTINGS.checkinReminderDays.length || elapsed < SETTINGS.checkinReminderDays[step] * DAY) continue;
+    const waiting = (await env.DB.prepare(`SELECT COUNT(*) AS c FROM letters WHERE user_id = ? AND trigger_type = 'checkin' AND status = 'scheduled'`).bind(u.id).first()).c;
+    if (!waiting) { await env.DB.prepare('UPDATE users SET checkin_due = ?, checkin_sent = 0 WHERE id = ?').bind(addMonthsMs(now, u.checkin_months), u.id).run(); continue; }
+    const url = `${String(env.SITE_URL || '').replace(/\/$/, '')}/checkin?u=${u.id}&t=${await checkinToken(env, u.id)}`;
+    const daysLeft = Math.max(1, Math.ceil((SETTINGS.checkinReleaseDays * DAY - elapsed) / DAY));
+    const ok = await sendEmail(env, { to: u.email, ...checkinEmail({ name: u.name, daysLeft, url, waiting }) });
+    if (ok) await env.DB.prepare('UPDATE users SET checkin_sent = ? WHERE id = ?').bind(step + 1, u.id).run();
+  }
+}
+
 /* ---------- scheduled work (runs every hour) ---------- */
 export async function deliverDue(env, now = Date.now()) {
   // housekeeping
@@ -212,8 +262,10 @@ export async function deliverDue(env, now = Date.now()) {
   await env.DB.prepare('DELETE FROM login_codes WHERE expires_at < ?').bind(now - HOUR).run();
   await env.DB.prepare('DELETE FROM rate_limits WHERE w < ?').bind(Math.floor((now - 2 * DAY) / HOUR)).run();
 
+  await checkinSweep(env, now);
+
   const due = await env.DB.prepare(
-    `SELECT l.id, l.email, l.subject_enc, l.body_enc, l.tz_offset, l.created_at, l.attempts, l.repeats_left, l.deliver_at, u.name AS from_name, u.email AS from_email FROM letters l LEFT JOIN users u ON u.id = l.user_id
+    `SELECT l.id, l.email, l.subject_enc, l.body_enc, l.tz_offset, l.created_at, l.attempts, l.repeats_left, l.deliver_at, l.trigger_type, u.name AS from_name, u.email AS from_email FROM letters l LEFT JOIN users u ON u.id = l.user_id
      WHERE (l.status = 'scheduled' OR (l.status = 'sending' AND l.claimed_at < ?)) AND l.deliver_at <= ?
      ORDER BY l.deliver_at LIMIT ?`,
   ).bind(now - SETTINGS.claimTimeoutMs, now, SETTINGS.batchSize).all();
@@ -240,7 +292,7 @@ export async function deliverDue(env, now = Date.now()) {
           continue; // the recipient opted out, so the letter is erased unsent
         }
         const stopUrl = `${String(env.SITE_URL || '').replace(/\/$/, '')}/stop?h=${h}&t=${await stopToken(env, h)}`;
-        ok = await sendEmail(env, { to: row.email, ...thirdPartyEmail({ ...parts, fromName: row.from_name, fromEmail: row.from_email, stopUrl }) });
+        ok = await sendEmail(env, { to: row.email, ...thirdPartyEmail({ ...parts, fromName: row.from_name, fromEmail: row.from_email, stopUrl, legacy: row.trigger_type === 'checkin' }) });
       } else {
         ok = await sendEmail(env, { to: row.email, ...deliveryEmail(parts) });
       }
@@ -281,6 +333,22 @@ export async function stopDo(request, env, now = Date.now()) {
   if (!/^[0-9a-f]{64}$/.test(h) || !safeEqual(t, await stopToken(env, h))) return stopPage('<h1>Link not valid</h1>');
   await env.DB.prepare('INSERT OR IGNORE INTO stops (h, created_at) VALUES (?, ?)').bind(h, now).run();
   return stopPage('<h1>Done</h1><p>No more letters will be delivered to this address. You can close this page.</p>');
+}
+
+export async function checkinView(request, env) {
+  const u = new URL(request.url);
+  const id = u.searchParams.get('u') || '', t = u.searchParams.get('t') || '';
+  if (!/^[0-9a-f-]{36}$/.test(id) || !safeEqual(t, await checkinToken(env, id))) return stopPage('<h1>Link not valid</h1><p>This link is incomplete or has expired.</p>');
+  return stopPage(`<h1>Are you still there?</h1><p>One click and we will not bother you again until your next check-in.</p><form method="post" action="/checkin"><input type="hidden" name="u" value="${id}"><input type="hidden" name="t" value="${t}"><button type="submit">I am here</button></form>`);
+}
+export async function checkinDo(request, env, now = Date.now()) {
+  let form;
+  try { form = await request.formData(); } catch { return stopPage('<h1>Something went wrong</h1><p>Please open the link in your email again.</p>'); }
+  const id = String(form.get('u') || ''), t = String(form.get('t') || '');
+  if (!/^[0-9a-f-]{36}$/.test(id) || !safeEqual(t, await checkinToken(env, id))) return stopPage('<h1>Link not valid</h1>');
+  const user = await env.DB.prepare('SELECT checkin_months FROM users WHERE id = ?').bind(id).first();
+  if (user && user.checkin_months > 0) await markAlive(env, id, user.checkin_months, now);
+  return stopPage('<h1>Thank you</h1><p>Glad you are well. Your check-in is recorded. You can close this page.</p>');
 }
 
 /* ---------- routing ---------- */
@@ -381,12 +449,15 @@ export default {
         if (path === '/api/auth/verify' && method === 'POST') return await authVerify(request, env);
         if (path === '/api/auth/logout' && method === 'POST') return await authLogout(request, env);
         if (path === '/api/account/delete' && method === 'POST') return await deleteAccount(request, env);
+        if (path === '/api/checkin/settings' && method === 'POST') return await checkinSettings(request, env);
         if (path === '/api/letters' && method === 'GET') return await listLetters(request, env);
         if (path === '/api/letters' && method === 'POST') return await createLetter(request, env);
         const m = path.match(/^\/api\/letters\/([0-9a-f-]{36})$/);
         if (m && method === 'DELETE') return await deleteLetter(request, env, m[1]);
         return fail('Not found', 404);
       }
+      if (path === '/checkin' && method === 'GET') return await checkinView(request, env);
+      if (path === '/checkin' && method === 'POST') return await checkinDo(request, env);
       if (path === '/stop' && method === 'GET') return await stopView(request, env);
       if (path === '/stop' && method === 'POST') return await stopDo(request, env);
       return await servePage(request, env);

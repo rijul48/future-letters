@@ -48,6 +48,11 @@
         <form id="form" novalidate>
           <div class="stack">
             <div class="field">
+              <label class="label" for="release">When should it be delivered?</label>
+              <select id="release"><option value="date">On a date I choose</option><option value="checkin">Legacy letter: only if I stop checking in</option></select>
+              <p class="help" id="releaseHelp" hidden>Needs check-ins turned on in your account, and a recipient below. We email you every 6 or 12 months to confirm you are well, with several reminders. Only if you do not respond for a month is the letter delivered.</p>
+            </div>
+            <div class="field" id="dateField">
               <span class="label" id="dateLabel">Deliver on</span>
               <div class="row" role="group" aria-label="Quick choices">
                 <button type="button" class="chip" data-months="6">In 6 months</button>
@@ -113,6 +118,12 @@
       <div class="row">
         <button class="btn ghost small" type="button" id="signOut">Sign out</button>
         <button class="btn danger small" type="button" id="askDelete">Delete my account</button>
+      </div>
+      <div class="stack" style="gap:8px;margin:14px 0">
+        <label class="label" for="checkinMonths">Check-ins for legacy letters</label>
+        <select id="checkinMonths" style="max-width:260px"><option value="0">Off</option><option value="6">Ask me every 6 months</option><option value="12">Ask me every 12 months</option></select>
+        <p class="help">Opening this page also counts as checking in.</p>
+        <p class="help" id="checkinMsg" role="status"></p>
       </div>
       <div id="confirmDelete" hidden class="stack" style="gap:12px">
         <p>This erases your account and every waiting letter. It cannot be undone.</p>

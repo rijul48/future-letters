@@ -78,3 +78,51 @@ test('a yearly letter comes back next year, keeps its text, and stops after its 
   const list = await (await worker.fetch(r('/api/letters', { cookie: c }), e)).json();
   assert.equal(list.letters[0].repeats, true);
 });
+
+const DAYMS = 86400000;
+const checkinSet = (e, c, months) => worker.fetch(r('/api/checkin/settings', { method: 'POST', body: { months }, cookie: c }), e);
+
+test('legacy letter: needs check-ins on; reminders go out; release only after all reminders; being alive cancels', async () => {
+  const e = env(); const c = await signup(e);
+  const legacy = { release: 'checkin', to: 'child@example.com', consent: true };
+  assert.equal((await post(e, c, body(legacy))).status, 400); // check-ins not on yet
+  assert.equal((await checkinSet(e, c, 6)).status, 200);
+  assert.equal((await post(e, c, { ...body(legacy), date: '' })).status, 201); // no date needed
+  const due = e.DB.raw.prepare('SELECT checkin_due FROM users').get().checkin_due;
+  e.DB.raw.prepare('UPDATE sessions SET expires_at = 9e15').run();
+
+  // not due yet: nothing happens
+  let n = sent.length; await deliverDue(e, due - DAYMS); assert.equal(sent.length, n);
+  // day 0, 7, 14, 21: one reminder each
+  for (const d of [0, 7, 14, 21]) { n = sent.length; await deliverDue(e, due + d * DAYMS + 1000); assert.equal(sent.length, n + 1, 'reminder at day ' + d); assert.match(sent[n].subject, /still there/); }
+  assert.equal(sent.length > 0, true);
+  // before day 30: legacy letter still waiting
+  n = sent.length; await deliverDue(e, due + 29 * DAYMS); assert.equal(sent.length, n);
+  // the person clicks "I am here" via the emailed link
+  const link = new URL(sent[n - 1].text.match(/here: (\S+)|well: (\S+)/).slice(1).find(Boolean));
+  assert.equal((await worker.fetch(r(link.pathname + link.search), e)).status, 200);
+  await worker.fetch(r('/checkin', { method: 'POST', form: { u: link.searchParams.get('u'), t: link.searchParams.get('t') } }), e);
+  n = sent.length; await deliverDue(e, due + 40 * DAYMS); assert.equal(sent.length, n); // reset, so no release
+});
+
+test('legacy letter is released after the grace period when nobody responds', async () => {
+  const e = env(); const c = await signup(e);
+  await checkinSet(e, c, 12);
+  await post(e, c, { ...body({ release: 'checkin', to: 'child@example.com', consent: true }) });
+  const due = e.DB.raw.prepare('SELECT checkin_due FROM users').get().checkin_due;
+  e.DB.raw.prepare('UPDATE sessions SET expires_at = 9e15').run();
+  for (const d of [0, 7, 14, 21]) await deliverDue(e, due + d * DAYMS + 1000);
+  const n = sent.length;
+  await deliverDue(e, due + 31 * DAYMS);
+  const mail = sent[n];
+  assert.equal(mail.to, 'child@example.com');
+  assert.match(mail.text, /stopped checking in/);
+  assert.equal(e.DB.raw.prepare('SELECT checkin_months AS m FROM users').get().m, 0);
+});
+
+test('cannot turn check-ins off while legacy letters are waiting', async () => {
+  const e = env(); const c = await signup(e);
+  await checkinSet(e, c, 6);
+  await post(e, c, body({ release: 'checkin', to: 'child@example.com', consent: true }));
+  assert.equal((await checkinSet(e, c, 0)).status, 400);
+});
