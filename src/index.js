@@ -1,7 +1,7 @@
 import { PLANS, SETTINGS, planFor } from './config.js';
 import {
   validateLetter, validateEmail, validateName, encryptText, decryptText, newToken, sha256Hex,
-  randomCode, safeEqual, codeEmail, deliveryEmail, sendEmail,
+  randomCode, safeEqual, codeEmail, deliveryEmail, sendEmail, recipientHash, stopToken, thirdPartyEmail,
 } from './lib.js';
 
 const MIN = 60 * 1000;
@@ -178,9 +178,19 @@ export async function createLetter(request, env, now = Date.now()) {
   if (!(await hit(env, 'let:' + user.id, DAY, SETTINGS.lettersPerUserPerDay, now))) return fail('You have written a lot of letters today. Please come back tomorrow.', 429);
   if ((await activeCount(env, user.id)) >= plan.maxActiveLetters) return fail(`You already have ${plan.maxActiveLetters} letters waiting. You can write more after one is delivered or deleted.`, 429);
 
+  let dest = user.email;
+  if (L.to && L.to !== user.email.toLowerCase()) {
+    if (!L.consent) return fail('Please confirm that this person knows you and would welcome your letter.');
+    if (!(await hit(env, 'rcpt:' + user.id, DAY, SETTINGS.otherRecipientLettersPerUserPerDay, now))) return fail('You can write to other people up to ' + SETTINGS.otherRecipientLettersPerUserPerDay + ' times a day. Please try again tomorrow.', 429);
+    const others = await env.DB.prepare(`SELECT COUNT(*) AS c FROM letters WHERE user_id = ? AND status IN ('scheduled','sending') AND email != ?`).bind(user.id, user.email).first();
+    if (others.c >= plan.maxActiveOtherLetters) return fail(`You already have ${plan.maxActiveOtherLetters} letters waiting for other people.`, 429);
+    const h = await recipientHash(env, L.to);
+    if (await env.DB.prepare('SELECT 1 AS x FROM stops WHERE h = ?').bind(h).first()) return fail('This person has asked not to receive letters here. Please choose another address.');
+    dest = L.to;
+  }
   const id = crypto.randomUUID();
   await env.DB.prepare(`INSERT INTO letters (id, user_id, email, subject_enc, body_enc, deliver_at, tz_offset, created_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'scheduled')`)
-    .bind(id, user.id, user.email, await encryptText(L.subject, env.ENCRYPTION_KEY), await encryptText(L.message, env.ENCRYPTION_KEY), L.deliverAt, L.tzOffset, now).run();
+    .bind(id, user.id, dest, await encryptText(L.subject, env.ENCRYPTION_KEY), await encryptText(L.message, env.ENCRYPTION_KEY), L.deliverAt, L.tzOffset, now).run();
   return json({ ok: true, letter: { id, deliverAt: L.deliverAt, tzOffset: L.tzOffset } }, 201);
 }
 
@@ -202,9 +212,9 @@ export async function deliverDue(env, now = Date.now()) {
   await env.DB.prepare('DELETE FROM rate_limits WHERE w < ?').bind(Math.floor((now - 2 * DAY) / HOUR)).run();
 
   const due = await env.DB.prepare(
-    `SELECT id, email, subject_enc, body_enc, tz_offset, created_at, attempts FROM letters
-     WHERE (status = 'scheduled' OR (status = 'sending' AND claimed_at < ?)) AND deliver_at <= ?
-     ORDER BY deliver_at LIMIT ?`,
+    `SELECT l.id, l.email, l.subject_enc, l.body_enc, l.tz_offset, l.created_at, l.attempts, u.name AS from_name, u.email AS from_email FROM letters l LEFT JOIN users u ON u.id = l.user_id
+     WHERE (l.status = 'scheduled' OR (l.status = 'sending' AND l.claimed_at < ?)) AND l.deliver_at <= ?
+     ORDER BY l.deliver_at LIMIT ?`,
   ).bind(now - SETTINGS.claimTimeoutMs, now, SETTINGS.batchSize).all();
 
   let sent = 0, failed = 0;
@@ -214,13 +224,24 @@ export async function deliverDue(env, now = Date.now()) {
     if (!claim.meta.changes) continue; // another run took it
     let ok = false;
     try {
-      const mail = deliveryEmail({
+      const parts = {
         subject: await decryptText(row.subject_enc, env.ENCRYPTION_KEY),
         message: await decryptText(row.body_enc, env.ENCRYPTION_KEY),
         writtenAt: row.created_at,
         tzOffset: row.tz_offset,
-      });
-      ok = await sendEmail(env, { to: row.email, ...mail });
+      };
+      const toOther = row.from_email && row.email && row.email.toLowerCase() !== row.from_email.toLowerCase();
+      if (toOther) {
+        const h = await recipientHash(env, row.email);
+        if (await env.DB.prepare('SELECT 1 AS x FROM stops WHERE h = ?').bind(h).first()) {
+          await env.DB.prepare(`UPDATE letters SET ${ERASE} WHERE id = ?`).bind('deleted', row.id).run();
+          continue; // the recipient opted out, so the letter is erased unsent
+        }
+        const stopUrl = `${String(env.SITE_URL || '').replace(/\/$/, '')}/stop?h=${h}&t=${await stopToken(env, h)}`;
+        ok = await sendEmail(env, { to: row.email, ...thirdPartyEmail({ ...parts, fromName: row.from_name, fromEmail: row.from_email, stopUrl }) });
+      } else {
+        ok = await sendEmail(env, { to: row.email, ...deliveryEmail(parts) });
+      }
     } catch (e) {
       console.error('delivery error', e.message);
     }
@@ -234,6 +255,25 @@ export async function deliverDue(env, now = Date.now()) {
     }
   }
   return { sent, failed };
+}
+
+/* ---------- one-click stop for people who receive letters ---------- */
+const stopPage = (body) => new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Stop letters</title><style>body{font-family:system-ui,sans-serif;max-width:460px;margin:12vh auto;padding:0 20px;color:#14213D;line-height:1.5}button{font:inherit;padding:12px 20px;border:0;border-radius:10px;background:#14213D;color:#fff;cursor:pointer}</style></head><body>${body}</body></html>`,
+  { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'", 'x-frame-options': 'DENY' } });
+
+export async function stopView(request, env) {
+  const u = new URL(request.url);
+  const h = u.searchParams.get('h') || '', t = u.searchParams.get('t') || '';
+  if (!/^[0-9a-f]{64}$/.test(h) || !safeEqual(t, await stopToken(env, h))) return stopPage('<h1>Link not valid</h1><p>This link is incomplete or has expired.</p>');
+  return stopPage(`<h1>Stop letters to this address?</h1><p>You will no longer receive letters that other people write to you on Letters to the Future, and any still waiting will be erased unsent.</p><form method="post" action="/stop"><input type="hidden" name="h" value="${h}"><input type="hidden" name="t" value="${t}"><button type="submit">Yes, stop them</button></form>`);
+}
+export async function stopDo(request, env, now = Date.now()) {
+  let form;
+  try { form = await request.formData(); } catch { return stopPage('<h1>Something went wrong</h1><p>Please open the link in your email again.</p>'); }
+  const h = String(form.get('h') || ''), t = String(form.get('t') || '');
+  if (!/^[0-9a-f]{64}$/.test(h) || !safeEqual(t, await stopToken(env, h))) return stopPage('<h1>Link not valid</h1>');
+  await env.DB.prepare('INSERT OR IGNORE INTO stops (h, created_at) VALUES (?, ?)').bind(h, now).run();
+  return stopPage('<h1>Done</h1><p>No more letters will be delivered to this address. You can close this page.</p>');
 }
 
 /* ---------- routing ---------- */
@@ -340,6 +380,8 @@ export default {
         if (m && method === 'DELETE') return await deleteLetter(request, env, m[1]);
         return fail('Not found', 404);
       }
+      if (path === '/stop' && method === 'GET') return await stopView(request, env);
+      if (path === '/stop' && method === 'POST') return await stopDo(request, env);
       return await servePage(request, env);
     } catch (e) {
       console.error('request error', e.message);

@@ -121,6 +121,7 @@
   function count() { $('count').textContent = $('message').value.length + ' / 8000'; }
   $('message').addEventListener('input', function () { count(); save(); });
   $('subject').addEventListener('input', save);
+  $('toEmail').addEventListener('input', function () { var other = this.value.trim() !== ''; $('consentRow').hidden = !other; $('consentRow').style.display = other ? 'flex' : 'none'; });
 
   var KEY = 'ltf-draft'; // kept on this device only, so a refresh does not lose the letter
   function save() { try { localStorage.setItem(KEY, JSON.stringify({ s: $('subject').value, m: $('message').value, d: $('date').value })); } catch (e) {} }
@@ -136,9 +137,10 @@
   $('form').addEventListener('submit', function (ev) {
     ev.preventDefault(); $('error').hidden = true;
     if (!$('date').value) return fail('Please enter the delivery date as dd/mm/yyyy, for example 15/01/2027.');
+    if ($('toEmail').value.trim() && !$('consent').checked) return fail('Please tick the box to confirm this person would welcome your letter.');
     if ($('message').value.trim().length < 20) return fail('Your letter needs at least 20 characters.');
     var btn = $('send'); btn.disabled = true; btn.textContent = 'Sealing...';
-    api('/api/letters', 'POST', { subject: $('subject').value, message: $('message').value, date: $('date').value, tzOffset: new Date().getTimezoneOffset() })
+    api('/api/letters', 'POST', { subject: $('subject').value, message: $('message').value, date: $('date').value, to: $('toEmail').value.trim(), consent: $('consent').checked, tzOffset: new Date().getTimezoneOffset() })
       .then(function (res) {
         if (res.status === 401) return location.replace('/signin');
         if (!res.ok) return fail(res.j.error || 'We could not save your letter. Please try again.');
@@ -151,7 +153,7 @@
       .then(function () { btn.disabled = false; btn.textContent = 'Seal and send to the future'; });
   });
   $('writeAnother').addEventListener('click', function () {
-    $('subject').value = ''; $('message').value = ''; setDate(''); count();
+    $('subject').value = ''; $('toEmail').value = ''; $('consent').checked = false; $('consentRow').style.display = 'none'; $('message').value = ''; setDate(''); count();
     $('sealed').hidden = true; $('form').hidden = false; $('message').focus();
   });
 

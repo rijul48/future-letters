@@ -56,7 +56,11 @@ export function validateLetter(input, plan, now = Date.now()) {
   const deliverAt = computeDeliverAt(date, tzOffset);
   if (deliverAt > now + plan.maxYearsAhead * 366 * DAY) return { ok: false, error: `Letters can be scheduled up to ${plan.maxYearsAhead} years ahead.` };
 
-  return { ok: true, value: { subject, message, deliverAt, tzOffset } };
+  let to = null;
+  const rawTo = String(input.to || '').trim();
+  if (rawTo) { to = validateEmail(rawTo); if (!to) return { ok: false, error: 'Please check the recipient email address.' }; }
+
+  return { ok: true, value: { subject, message, deliverAt, tzOffset, to, consent: input.consent === true } };
 }
 
 /* ---------- crypto ---------- */
@@ -174,4 +178,23 @@ export async function sendEmail(env, { to, subject, html, text }) {
   try { const b = await r.json(); detail = `${b.code || ''} ${b.message || ''}`.trim().slice(0, 200); } catch {}
   console.error(`Brevo send failed: status ${r.status} ${detail}`);
   return false;
+}
+
+/* ---------- letters to other people: opt-out ---------- */
+export async function recipientHash(env, email) {
+  return sha256Hex(`rcpt:${String(env.ENCRYPTION_KEY || '').trim()}:${String(email).trim().toLowerCase()}`);
+}
+export async function stopToken(env, h) {
+  return (await sha256Hex(`stop:${String(env.ENCRYPTION_KEY || '').trim()}:${h}`)).slice(0, 32);
+}
+export function thirdPartyEmail({ subject, message, writtenAt, tzOffset, fromName, fromEmail, stopUrl }) {
+  const written = prettyDate(writtenAt, tzOffset);
+  const who = `${fromName || 'Someone'} (${fromEmail})`;
+  return {
+    subject,
+    html: shell(`<p style="margin:0 0 6px;font-size:14px;color:#4B5B73">${escapeHtml(who)} wrote this letter to you on ${escapeHtml(written)} and asked us to deliver it today.</p>
+<div style="white-space:pre-wrap;word-wrap:break-word;margin-top:16px">${escapeHtml(message)}</div>
+<p style="margin:28px 0 0;font-size:13px;color:#4B5B73">This letter has been erased from our system. Do not want letters like this? <a href="${escapeHtml(stopUrl)}">Stop all letters to this address</a> (one click, no account needed).</p>`),
+    text: `${who} wrote this letter to you on ${written} and asked us to deliver it today.\n\n${message}\n\nThis letter has been erased from our system. To stop all letters to this address, open: ${stopUrl}`,
+  };
 }

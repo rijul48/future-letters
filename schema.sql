@@ -52,3 +52,9 @@ CREATE TABLE IF NOT EXISTS letters (
 );
 CREATE INDEX IF NOT EXISTS idx_due  ON letters (status, deliver_at);
 CREATE INDEX IF NOT EXISTS idx_user ON letters (user_id, status);
+
+-- People who asked not to receive letters from other users (stored as a keyed hash, never the address).
+CREATE TABLE IF NOT EXISTS stops (
+  h          TEXT PRIMARY KEY,
+  created_at INTEGER NOT NULL
+);

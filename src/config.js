@@ -7,6 +7,7 @@ export const PLANS = {
     maxSubjectChars: 120,
     maxYearsAhead: 5,
     maxActiveLetters: 5, // waiting letters per account
+    maxActiveOtherLetters: 3, // of those, how many may go to other people
   },
   // plus: { maxMessageChars: 30000, maxYearsAhead: 25, maxActiveLetters: 50 },
 };
@@ -25,6 +26,7 @@ export const SETTINGS = {
   authPerIpPerHour: 20,
   verifyPerIpPerHour: 30,
   lettersPerUserPerDay: 20,
+  otherRecipientLettersPerUserPerDay: 3, // letters to other people, per writer per day
   maxAttempts: 5, // delivery retries before a letter is marked failed
   claimTimeoutMs: 60 * 60 * 1000, // a stuck "sending" letter is retried after this
   batchSize: 25, // letters handled per hourly run
